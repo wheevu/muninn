@@ -3,31 +3,53 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Muninn</title>
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#fcfcfb" />
+    <title>Muninn | WebAssembly Language Playground</title>
     <meta
       name="description"
       content="Muninn, a small statically typed scripting language. Edit a program and run it in this tab, on the real interpreter."
     />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap"
+    />
     <link rel="stylesheet" href="./style.css" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%90%A6%EF%B8%8F%E2%80%8D%EF%B8%8F%E2%96%9B%3C/text%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23FCFCFB' stroke='%23E3E5E9' stroke-width='1.5'/%3E%3Crect x='7' y='7' width='7' height='7' rx='1.5' fill='%23355682'/%3E%3Crect x='18' y='7' width='7' height='7' rx='1.5' fill='none' stroke='%23355682' stroke-width='1.8'/%3E%3Crect x='7' y='18' width='7' height='7' rx='1.5' fill='none' stroke='%2317191E' stroke-width='1.8'/%3E%3Crect x='18' y='18' width='7' height='7' rx='1.5' fill='%2317191E'/%3E%3C/svg%3E"
     />
   </head>
   <body>
     <a class="skip" href="#workbench">Skip to the playground</a>
 
-    <header class="masthead">
-      <div class="masthead-head">
-        <h1>Muninn</h1>
-        <a class="repo-link" href="https://github.com/wheevu/muninn">View Repo</a>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="topbar-brand">
+          <span class="wordmark">muninn<span class="wordmark-dot">.</span></span>
+          <span class="topbar-tag">Rust interpreter compiled to WebAssembly</span>
+        </div>
+        <div class="topbar-links">
+          <a class="nav-link" href="https://wheevu.dev/software">&larr; Portfolio</a>
+          <span class="nav-sep" aria-hidden="true"></span>
+          <a class="nav-link" href="https://github.com/wheevu/muninn" target="_blank" rel="noreferrer">GitHub &#8599;</a>
+        </div>
       </div>
-      <p class="tagline">
-        A small statically typed scripting language. Change a program below and run it here, in this
-        tab, on the interpreter itself.
-      </p>
-      <p class="provenance" id="provenance">Loading the interpreter.</p>
     </header>
+
+    <section class="masthead">
+      <div class="masthead-head">
+        <div>
+          <h1>Muninn Playground</h1>
+          <p class="tagline">
+            A small statically typed scripting language with first-class tensors. Edit a program below and run it here on the real interpreter.
+          </p>
+        </div>
+        <p class="provenance" id="provenance">Loading the interpreter.</p>
+      </div>
+    </section>
 
     <main>
       <section class="workbench" id="workbench" aria-label="Playground">
@@ -145,23 +167,25 @@
           Generated from the running interpreter's own table, so this list cannot drift from what the
           language actually has.
         </p>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Signature</th>
-              <th scope="col">In this page</th>
-            </tr>
-          </thead>
-          <tbody id="native-table"></tbody>
-        </table>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Signature</th>
+                <th scope="col">In this page</th>
+              </tr>
+            </thead>
+            <tbody id="native-table"></tbody>
+          </table>
+        </div>
       </section>
     </main>
 
     <footer>
       <p>
-        Muninn is a learning project. The interpreter, the compiler, the runtime checks, and this page
-        are in one repository; the README explains the pipeline and the decisions behind it.
+        Muninn is a statically typed language project. The interpreter, compiler, runtime checks, and this playground
+        live in one repository.
       </p>
     </footer>
 
