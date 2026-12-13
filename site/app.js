@@ -11,6 +11,8 @@
 // finishes the session in one response; inspecting compiles without running
 // and leaves the stepping to the reader.
 
+import { initVisualizers } from "./visualizer.js";
+
 const ACTION = { INFO: 0, RUN: 1, INIT: 2, STEP: 3, HIGHLIGHT: 4, RESUME: 5 };
 
 const el = {
@@ -887,6 +889,23 @@ function showFatal(message) {
 }
 
 /* Start */
+
+async function loadCustomInPlayground(source, title) {
+  state.current = null;
+  for (const other of state.examples) {
+    if (other.button) other.button.setAttribute("aria-current", "false");
+  }
+  el.exampleTitle.textContent = title || "visualizer.mun";
+  el.exampleNote.textContent = "Opened from Visualizers. Edit, run, or step through it here.";
+  state.original = source;
+  el.source.value = source;
+  resizeGutter();
+  markStale();
+  await run();
+  await highlight();
+}
+
+initVisualizers({ openInPlayground: loadCustomInPlayground });
 
 (async function start() {
   el.run.disabled = true;

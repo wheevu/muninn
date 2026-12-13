@@ -65,7 +65,7 @@ jobs:
       - name: Check the artifact
         run: |
           set -euo pipefail
-          for file in site/muninn.wasm site/index.html site/app.js \
+          for file in site/muninn.wasm site/index.html site/app.js site/visualizer.js \
             site/worker.js site/style.css site/examples/index.json; do
             test -s "$file" || { echo "missing or empty: $file"; exit 1; }
           done
@@ -94,7 +94,7 @@ jobs:
           # also publish the browser tests, the npm manifest and the Markdown
           # README to a public URL, and any new test file would leak by default.
           mkdir -p _site/examples
-          cp site/index.html site/app.js site/worker.js site/style.css \
+          cp site/index.html site/app.js site/visualizer.js site/worker.js site/style.css \
             site/muninn.wasm _site/
           cp site/examples/index.json "site/examples/"*.mun _site/examples/
           for stray in README.md tests package.json package-lock.json \

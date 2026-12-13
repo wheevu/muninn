@@ -31,6 +31,28 @@
           <span class="wordmark">muninn<span class="wordmark-dot">.</span></span>
           <span class="topbar-tag">Rust interpreter compiled to WebAssembly</span>
         </div>
+        <nav class="mode-switch" role="tablist" aria-label="Workspace mode">
+          <button
+            type="button"
+            id="mode-playground"
+            class="mode-tab"
+            role="tab"
+            aria-selected="true"
+            aria-controls="playground-view"
+          >
+            Playground
+          </button>
+          <button
+            type="button"
+            id="mode-visualizers"
+            class="mode-tab"
+            role="tab"
+            aria-selected="false"
+            aria-controls="visualizer-studio"
+          >
+            Visualizers
+          </button>
+        </nav>
         <div class="topbar-links">
           <a class="nav-link" href="https://wheevu.dev/software">&larr; Portfolio</a>
           <span class="nav-sep" aria-hidden="true"></span>
@@ -39,20 +61,21 @@
       </div>
     </header>
 
-    <section class="masthead">
-      <div class="masthead-head">
-        <div>
-          <h1>Muninn Playground</h1>
-          <p class="tagline">
-            A small statically typed scripting language with first-class tensors. Edit a program below and run it here on the real interpreter.
-          </p>
+    <div id="playground-view">
+      <section class="masthead">
+        <div class="masthead-head">
+          <div>
+            <h1>Muninn Playground</h1>
+            <p class="tagline">
+              A small statically typed scripting language with first-class tensors. Edit a program below and run it here on the real interpreter.
+            </p>
+          </div>
+          <p class="provenance" id="provenance">Loading the interpreter.</p>
         </div>
-        <p class="provenance" id="provenance">Loading the interpreter.</p>
-      </div>
-    </section>
+      </section>
 
-    <main>
-      <section class="workbench" id="workbench" aria-label="Playground">
+      <main>
+        <section class="workbench" id="workbench" aria-label="Playground">
         <nav class="examples" aria-label="Example programs">
           <h2>Programs</h2>
           <ul id="example-list"></ul>
@@ -180,7 +203,35 @@
           </table>
         </div>
       </section>
-    </main>
+      </main>
+    </div>
+
+    <section id="visualizer-studio" class="viz-studio" aria-label="Muninn Visualizers" hidden>
+      <div class="viz-header">
+        <div class="viz-header-copy">
+          <h1 class="viz-title" id="viz-title">Big O Complexity</h1>
+          <p class="viz-subtitle" id="viz-subtitle">
+            Measured VM instructions executed on muninn.wasm across sweeping input sizes.
+          </p>
+        </div>
+        <nav class="viz-tabs" role="tablist" aria-label="Visualizer plates">
+          <button type="button" class="viz-tab" role="tab" data-plate="big-o" aria-selected="true">
+            <span class="viz-tab-num">01</span> Big O
+          </button>
+          <button type="button" class="viz-tab" role="tab" data-plate="recursion" aria-selected="false">
+            <span class="viz-tab-num">02</span> Recursion
+          </button>
+          <button type="button" class="viz-tab" role="tab" data-plate="euclid" aria-selected="false">
+            <span class="viz-tab-num">03</span> Euclid
+          </button>
+          <button type="button" class="viz-tab" role="tab" data-plate="machine" aria-selected="false">
+            <span class="viz-tab-num">04</span> Stack &amp; Tensors
+          </button>
+        </nav>
+      </div>
+
+      <div id="viz-stage" class="viz-stage" aria-live="polite"></div>
+    </section>
 
     <footer>
       <p>

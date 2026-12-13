@@ -49,10 +49,77 @@ async function ensureLoaded() {
   module = instantiated.instance.exports;
 }
 
+function runSweep(cases) {
+  const results = [];
+  for (const item of cases) {
+    const res = act(ACTION_RUN, item.source);
+    const errMsg = res && res.error && typeof res.error.message === "string" ? res.error.message : null;
+    results.push({
+      n: item.n,
+      ok: Boolean(res && res.ok !== false && !res.diagnostics && !res.error),
+      steps: typeof res.steps === "number" ? res.steps : null,
+      value: res.value ?? null,
+      fuelTrapped: Boolean(errMsg && errMsg.includes("fuel exhausted")),
+      error: res.error || null,
+      diagnostics: res.diagnostics || null,
+    });
+  }
+  return results;
+}
+
+function runTrace(source, maxSteps = 2500) {
+  const limit = Math.max(1, Math.min(Number(maxSteps) || 2500, 4000));
+  const init = act(ACTION_INIT, source);
+  if (!init || init.diagnostics || (init.ok === false && !Array.isArray(init.functions))) {
+    return { init, snapshots: [], truncated: false };
+  }
+  const snapshots = [
+    {
+      steps: init.steps || 0,
+      done: Boolean(init.done),
+      value: init.value ?? null,
+      error: init.error || null,
+      frames: init.frames || [],
+      operands: init.operands || [],
+      next: init.next || null,
+      output: init.output || "",
+      outputTensorLines: init.outputTensorLines || [],
+    },
+  ];
+  let truncated = false;
+  if (!init.done) {
+    for (let i = 0; i < limit; i += 1) {
+      const step = act(ACTION_STEP, undefined);
+      snapshots.push({
+        steps: step.steps || 0,
+        done: Boolean(step.done),
+        value: step.value ?? null,
+        error: step.error || null,
+        frames: step.frames || [],
+        operands: step.operands || [],
+        next: step.next || null,
+        output: step.output || "",
+        outputTensorLines: step.outputTensorLines || [],
+      });
+      if (step.done) break;
+      if (i === limit - 1) truncated = true;
+    }
+  }
+  return { init, snapshots, truncated };
+}
+
 onmessage = async (event) => {
-  const { id, action, source } = event.data;
+  const { id, action, source, batch, cases, maxSteps } = event.data;
   try {
     await ensureLoaded();
+    if (batch === "sweep") {
+      postMessage({ id, result: { results: runSweep(cases || []) } });
+      return;
+    }
+    if (batch === "trace") {
+      postMessage({ id, result: runTrace(source, maxSteps) });
+      return;
+    }
     postMessage({ id, result: act(action, source) });
   } catch (error) {
     postMessage({ id, error: error.message });
