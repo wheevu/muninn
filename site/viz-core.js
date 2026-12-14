@@ -287,10 +287,10 @@ export function attachOrbitDrag(svg, cam, onUpdate, opts = {}) {
   const minYaw = opts.minYaw ?? -Infinity;
   const maxYaw = opts.maxYaw ?? Infinity;
 
-  const isEnabled = () => (opts.enabled ? opts.enabled() : true);
+  const isEnabled = (e) => (opts.enabled ? opts.enabled(e) : true);
 
   const onDown = (e) => {
-    if (!isEnabled()) return;
+    if (!isEnabled(e)) return;
     if (e.button !== 0 && e.button !== 1) return;
     if (opts.requireAlt && !e.altKey && e.button !== 1) return;
     if (snapRaf) {
@@ -309,7 +309,7 @@ export function attachOrbitDrag(svg, cam, onUpdate, opts = {}) {
     if (!dragging) return;
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
-    if (!moved && Math.hypot(dx, dy) < 4) return;
+    if (!moved && Math.hypot(dx, dy) < 6) return;
     moved = true;
     svg.classList.add("is-orbiting");
     const nextYaw = startYaw + dx * 0.0075;
@@ -333,8 +333,9 @@ export function attachOrbitDrag(svg, cam, onUpdate, opts = {}) {
     }
   };
 
-  const onDblClick = () => {
-    if (!isEnabled()) return;
+  const onDblClick = (e) => {
+    const canReset = opts.allowDblReset ? opts.allowDblReset(e) : isEnabled(e);
+    if (!canReset) return;
     const y0 = cam.state.yaw;
     const p0 = cam.state.pitch;
     const y1 = cam.state.defaultYaw;

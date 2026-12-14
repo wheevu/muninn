@@ -116,23 +116,20 @@ function recordSort(algoId, initial) {
   } else if (algoId === "insert") {
     sorted.add(0);
     for (let i = 1; i < n; i += 1) {
-      const key = a[i];
       let j = i - 1;
       snap({ active: [i], pivot: i, range: [0, i] });
       while (j >= 0) {
         comps += 1;
         snap({ active: [j, j + 1], pivot: j + 1, range: [0, i] });
-        if (a[j] > key) {
-          a[j + 1] = a[j];
-          writes += 1;
-          snap({ active: [j, j + 1], swap: true, swapPair: [j, j + 1], range: [0, i] });
+        if (a[j] > a[j + 1]) {
+          [a[j], a[j + 1]] = [a[j + 1], a[j]];
+          writes += 2;
+          snap({ active: [j, j + 1], swap: true, swapPair: [j, j + 1], pivot: j, range: [0, i] });
           j -= 1;
         } else {
           break;
         }
       }
-      a[j + 1] = key;
-      writes += 1;
       sorted.add(i);
       snap({ active: [j + 1], range: [0, i] });
     }
@@ -266,23 +263,28 @@ function recordSort(algoId, initial) {
   return frames;
 }
 
-function renderSortSvg(svg, frame, maxVal, opts = {}) {
-  const W = opts.compact ? 450 : 880;
-  const H = opts.compact ? 250 : 344;
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-
-  const arr = frame.arr;
-  const n = arr.length;
-  const tilt = opts.tilt ?? 1; // 0.65..1.35 subtle perspective tilt
-  const startX = opts.compact ? 40 : 82;
-  const endX = W - (opts.compact ? 40 : 82);
-  const startY = (opts.compact ? 176 : 230) - (tilt - 1) * 18;
-  const endY = (opts.compact ? 216 : 284) + (tilt - 1) * 18;
+function sortGeometry(n, compact = false, tilt = 1) {
+  const W = compact ? 450 : 880;
+  const H = compact ? 250 : 344;
+  const startX = compact ? 40 : 82;
+  const endX = W - (compact ? 40 : 82);
+  const startY = (compact ? 176 : 230) - (tilt - 1) * 18;
+  const endY = (compact ? 216 : 284) + (tilt - 1) * 18;
   const stepX = (endX - startX) / Math.max(1, n - 1);
   const stepY = (endY - startY) / Math.max(1, n - 1);
-  const rx = Math.max(6, Math.min(opts.compact ? 12 : 17, stepX * 0.42));
+  const rx = Math.max(6, Math.min(compact ? 12 : 17, stepX * 0.42));
   const ry = rx * 0.48 * tilt;
-  const maxH = opts.compact ? 122 : 168;
+  const maxH = compact ? 122 : 168;
+  return { W, H, startX, endX, startY, endY, stepX, stepY, rx, ry, maxH };
+}
+
+function renderSortSvg(svg, frame, maxVal, opts = {}) {
+  const arr = frame.arr;
+  const n = arr.length;
+  const geom = sortGeometry(n, Boolean(opts.compact), opts.tilt ?? 1);
+  const { W, H, startX, endX, startY, endY, stepX, stepY, rx, ry, maxH } = geom;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
   const interp = opts.interp ?? 1; // 0..1 smooth parabolic swap interpolation
 
   const g = svgEl("g");
@@ -409,7 +411,10 @@ function renderSortSvg(svg, frame, maxVal, opts = {}) {
       strokeWidth: isAct || isPivot ? 1.5 : 0.95,
       label: n <= 16 && !opts.compact ? String(v) : null,
       labelClass: "viz-iso-bar-num",
+      className: "viz-sort-bar",
     });
+    prism.dataset.barIndex = String(i);
+    prism.dataset.barVal = String(v);
 
     if (opts.onBarClick && !opts.sculpt) {
       prism.style.cursor = "pointer";
@@ -435,43 +440,9 @@ function renderSortSvg(svg, frame, maxVal, opts = {}) {
         "stroke-width": 1.6,
         "stroke-dasharray": "4 3",
         opacity: 0.78,
+        "pointer-events": "none",
       }),
     );
-  }
-
-  // Sculpt overlay hit layer: drag horizontally across stage to paint custom heights
-  if (opts.sculpt && opts.onSculpt) {
-    const hit = svgEl("rect", {
-      x: 0,
-      y: 0,
-      width: W,
-      height: H,
-      fill: "transparent",
-      style: "cursor:crosshair",
-    });
-    const applyAt = (e) => {
-      const rect = svg.getBoundingClientRect();
-      const sx = ((e.clientX - rect.left) / rect.width) * W;
-      const sy = ((e.clientY - rect.top) / rect.height) * H;
-      const idx = Math.max(0, Math.min(n - 1, Math.round((sx - startX) / Math.max(1, stepX))));
-      const base = startY + idx * stepY;
-      const frac = Math.max(0.06, Math.min(1, (base - sy) / maxH));
-      const val = Math.max(1, Math.min(n, Math.round(frac * n)));
-      opts.onSculpt(idx, val);
-    };
-    let down = false;
-    hit.addEventListener("pointerdown", (e) => {
-      down = true;
-      hit.setPointerCapture?.(e.pointerId);
-      applyAt(e);
-    });
-    hit.addEventListener("pointermove", (e) => {
-      if (down) applyAt(e);
-    });
-    hit.addEventListener("pointerup", () => {
-      down = false;
-    });
-    g.append(hit);
   }
 
   svg.replaceChildren(g);
@@ -483,6 +454,8 @@ export function createSortingPlate() {
     algoB: "insert",
     race: false,
     sculpt: false,
+    sculpting: false,
+    stageLayout: null,
     size: 16,
     dist: "random",
     seedArr: makeSortArray(16, "random"),
@@ -514,12 +487,17 @@ export function createSortingPlate() {
     return Math.max(1, local.framesA.length, local.framesB.length);
   }
 
-  function playFrameAudio(frame, maxVal) {
-    if (!frame) return;
-    if (frame.sorted.size === local.size && local.cursor >= local.framesA.length - 1) {
+  function playFrameAudio(maxVal) {
+    const exactDoneA = local.cursor === local.framesA.length - 1;
+    const exactDoneB = local.race && local.cursor === local.framesB.length - 1;
+    if (exactDoneA || exactDoneB) {
       vizAudio.chord([0, 2, 4, 7], 0.036, 0.34);
       return;
     }
+    const fA = local.cursor < local.framesA.length ? local.framesA[local.cursor] : null;
+    const fB = local.race && local.cursor < local.framesB.length ? local.framesB[local.cursor] : null;
+    const frame = fA || fB;
+    if (!frame) return;
     if (frame.active && frame.active.length > 0) {
       const v = frame.arr[frame.active[0]] || 1;
       vizAudio.tone(v / Math.max(1, maxVal), {
@@ -537,21 +515,23 @@ export function createSortingPlate() {
     const hasSwap = Boolean((fA && fA.swapPair) || (fB && fB.swapPair));
     if (!hasSwap || prefersReducedMotion()) {
       local.interp = 1;
-      render();
+      render(true);
       return;
     }
     const dur = Math.min(280, Math.round(260 / local.speed));
     const t0 = performance.now();
+    // Update stats and controls once at the step transition, then animate SVG at 60fps without rebuilding DOM chrome
+    local.interp = 0;
+    render(true);
     const tick = (now) => {
       local.interp = Math.min(1, (now - t0) / dur);
-      render();
+      render(false);
       if (local.interp < 1) {
         local.swapRaf = requestAnimationFrame(tick);
       } else {
         local.swapRaf = null;
       }
     };
-    local.interp = 0;
     local.swapRaf = requestAnimationFrame(tick);
   }
 
@@ -567,7 +547,7 @@ export function createSortingPlate() {
     local.timerId = setTimeout(() => {
       local.cursor += 1;
       const maxVal = Math.max(...local.seedArr, 1);
-      playFrameAudio(local.framesA[Math.min(local.cursor, local.framesA.length - 1)], maxVal);
+      playFrameAudio(maxVal);
       animateSwapTransition();
       schedule();
     }, ms);
@@ -590,7 +570,7 @@ export function createSortingPlate() {
     local.framesB = local.race ? recordSort(local.algoB, local.seedArr) : [];
     local.cursor = prefersReducedMotion() ? maxFrames() - 1 : 0;
     local.playing = autoPlay && !prefersReducedMotion();
-    render();
+    render(true);
     if (local.playing) schedule();
   }
 
@@ -613,26 +593,70 @@ export function createSortingPlate() {
     local.framesB = local.race ? recordSort(local.algoB, local.seedArr) : [];
     local.cursor = 0;
     local.interp = 1;
-    render();
+    render(true);
   }
 
-  function render() {
+  function applySculptFromEvent(e) {
+    if (!local.sculpt || local.race || !refs.svgA) return;
+    const rect = refs.svgA.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const n = local.seedArr.length;
+    const { W, H, startX, startY, stepX, stepY, maxH } = sortGeometry(n, false, 1);
+    const sx = ((e.clientX - rect.left) / rect.width) * W;
+    const sy = ((e.clientY - rect.top) / rect.height) * H;
+    const idx = Math.max(0, Math.min(n - 1, Math.round((sx - startX) / Math.max(1, stepX))));
+    const base = startY + idx * stepY;
+    const frac = Math.max(0.06, Math.min(1, (base - sy) / maxH));
+    const val = Math.max(1, Math.min(n, Math.round(frac * n)));
+    sculptBar(idx, val);
+  }
+
+  function ensureStageLayout() {
     if (!refs.stageWrap) return;
+    const desired = local.race ? "race" : "single";
+    if (local.stageLayout === desired) return;
+    local.stageLayout = desired;
+    if (desired === "single") {
+      refs.stageWrap.className = "viz-canvas-wrap";
+      refs.stageWrap.replaceChildren(refs.svgA);
+      refs.nameA = null;
+      refs.metaA = null;
+      refs.nameB = null;
+      refs.metaB = null;
+    } else {
+      const nameA = htmlEl("span", { class: "viz-race-name" });
+      const metaA = htmlEl("span", { class: "viz-race-meta" });
+      const nameB = htmlEl("span", { class: "viz-race-name" });
+      const metaB = htmlEl("span", { class: "viz-race-meta" });
+      refs.nameA = nameA;
+      refs.metaA = metaA;
+      refs.nameB = nameB;
+      refs.metaB = metaB;
+      refs.stageWrap.className = "viz-race-grid";
+      refs.stageWrap.replaceChildren(
+        htmlEl("div", { class: "viz-race-lane" }, [htmlEl("div", { class: "viz-race-head" }, [nameA, metaA]), refs.svgA]),
+        htmlEl("div", { class: "viz-race-lane" }, [htmlEl("div", { class: "viz-race-head" }, [nameB, metaB]), refs.svgB]),
+      );
+    }
+  }
+
+  function render(updateStats = true) {
+    if (!refs.stageWrap) return;
+    ensureStageLayout();
     const maxVal = Math.max(...local.seedArr, 1);
     const fA = local.framesA[Math.min(local.cursor, local.framesA.length - 1)];
     if (!fA) return;
 
+    if (refs.svgA) refs.svgA.classList.toggle("is-sculpting", Boolean(local.sculpt && !local.race));
+
     if (!local.race) {
-      refs.stageWrap.className = "viz-canvas-wrap";
-      refs.stageWrap.replaceChildren(refs.svgA);
       renderSortSvg(refs.svgA, fA, maxVal, {
         compact: false,
         interp: local.interp,
         sculpt: local.sculpt,
         onBarClick: bumpBar,
-        onSculpt: sculptBar,
       });
-      if (refs.stats) {
+      if (updateStats && refs.stats) {
         refs.stats.replaceChildren(
           statPill("Step", `${local.cursor} / ${local.framesA.length - 1}`),
           statPill("Comparisons", fmtInt(fA.comps)),
@@ -647,32 +671,18 @@ export function createSortingPlate() {
       const labelA = SORT_ALGOS.find((x) => x.id === local.algoA)?.label || local.algoA;
       const labelB = SORT_ALGOS.find((x) => x.id === local.algoB)?.label || local.algoB;
 
-      refs.stageWrap.className = "viz-race-grid";
-      refs.stageWrap.replaceChildren(
-        htmlEl("div", { class: "viz-race-lane" }, [
-          htmlEl("div", { class: "viz-race-head" }, [
-            htmlEl("span", { class: "viz-race-name", text: labelA }),
-            htmlEl("span", {
-              class: `viz-race-meta${doneA ? " is-done" : ""}`,
-              text: `${fA.comps} cmp · ${fA.writes} wr${doneA ? " · done" : ""}`,
-            }),
-          ]),
-          refs.svgA,
-        ]),
-        htmlEl("div", { class: "viz-race-lane" }, [
-          htmlEl("div", { class: "viz-race-head" }, [
-            htmlEl("span", { class: "viz-race-name", text: labelB }),
-            htmlEl("span", {
-              class: `viz-race-meta${doneB ? " is-done" : ""}`,
-              text: `${fB.comps} cmp · ${fB.writes} wr${doneB ? " · done" : ""}`,
-            }),
-          ]),
-          refs.svgB,
-        ]),
-      );
+      if (updateStats && refs.nameA && refs.metaA && refs.nameB && refs.metaB) {
+        refs.nameA.textContent = labelA;
+        refs.metaA.className = `viz-race-meta${doneA ? " is-done" : ""}`;
+        refs.metaA.textContent = `${fA.comps} cmp · ${fA.writes} wr${doneA ? " · done" : ""}`;
+        refs.nameB.textContent = labelB;
+        refs.metaB.className = `viz-race-meta${doneB ? " is-done" : ""}`;
+        refs.metaB.textContent = `${fB.comps} cmp · ${fB.writes} wr${doneB ? " · done" : ""}`;
+      }
+
       renderSortSvg(refs.svgA, fA, maxVal, { compact: true, interp: local.interp, onBarClick: bumpBar });
       renderSortSvg(refs.svgB, fB, maxVal, { compact: true, interp: local.interp, onBarClick: bumpBar });
-      if (refs.stats) {
+      if (updateStats && refs.stats) {
         refs.stats.replaceChildren(
           statPill(labelA, `${local.framesA.length - 1} steps`, local.framesA.length <= local.framesB.length ? "teal" : ""),
           statPill(labelB, `${local.framesB.length - 1} steps`, local.framesB.length < local.framesA.length ? "teal" : ""),
@@ -681,7 +691,7 @@ export function createSortingPlate() {
         );
       }
     }
-    syncControls();
+    if (updateStats) syncControls();
   }
 
   function togglePlay() {
@@ -691,11 +701,12 @@ export function createSortingPlate() {
       syncControls();
     } else {
       local.sculpt = false;
+      local.sculpting = false;
       if (refs.sculptBtn) refs.sculptBtn.classList.remove("primary");
       if (local.cursor >= maxFrames() - 1) local.cursor = 0;
       local.playing = true;
       local.interp = 1;
-      render();
+      render(true);
       schedule();
     }
   }
@@ -705,11 +716,18 @@ export function createSortingPlate() {
     stop();
     local.cursor = Math.max(0, Math.min(maxFrames() - 1, local.cursor + delta));
     const maxVal = Math.max(...local.seedArr, 1);
-    playFrameAudio(local.framesA[Math.min(local.cursor, local.framesA.length - 1)], maxVal);
+    playFrameAudio(maxVal);
     animateSwapTransition();
   }
 
+  const endSculpt = () => {
+    local.sculpting = false;
+  };
+
   function mount(root) {
+    window.addEventListener("pointerup", endSculpt);
+    window.addEventListener("pointercancel", endSculpt);
+
     const algoSegA = makeSegmented(SORT_ALGOS, () => local.algoA, (id) => {
       local.algoA = id;
       rebuild(true);
@@ -763,6 +781,7 @@ export function createSortingPlate() {
         local.race = !local.race;
         if (local.race) {
           local.sculpt = false;
+          local.sculpting = false;
           sculptBtn.classList.remove("primary");
         }
         raceBtn.classList.toggle("primary", local.race);
@@ -778,6 +797,7 @@ export function createSortingPlate() {
       text: "Sculpt",
       onClick: () => {
         local.sculpt = !local.sculpt;
+        local.sculpting = false;
         if (local.sculpt) {
           local.race = false;
           raceBtn.classList.remove("primary");
@@ -788,7 +808,7 @@ export function createSortingPlate() {
           local.cursor = 0;
         }
         sculptBtn.classList.toggle("primary", local.sculpt);
-        render();
+        render(true);
       },
     });
 
@@ -817,12 +837,26 @@ export function createSortingPlate() {
         stop();
         local.interp = 1;
         local.cursor = Number(e.target.value);
-        render();
+        render(true);
       },
     });
 
     const svgA = svgEl("svg", { class: "viz-svg", role: "img", "aria-label": "Isometric 3D sorting prisms" });
     const svgB = svgEl("svg", { class: "viz-svg", role: "img", "aria-label": "Comparison isometric sorting lane" });
+
+    // Persistent sculpt listeners on svgA itself so dragging across all bars never loses capture
+    svgA.addEventListener("pointerdown", (e) => {
+      if (!local.sculpt || local.race || e.button !== 0) return;
+      local.sculpting = true;
+      svgA.setPointerCapture?.(e.pointerId);
+      applySculptFromEvent(e);
+    });
+    svgA.addEventListener("pointermove", (e) => {
+      if (!local.sculpting) return;
+      applySculptFromEvent(e);
+    });
+    svgA.addEventListener("pointerup", endSculpt);
+
     const stageWrap = htmlEl("div", { class: "viz-canvas-wrap" }, [svgA]);
     const stats = htmlEl("div", { class: "viz-stat-strip" });
 
@@ -848,6 +882,7 @@ export function createSortingPlate() {
       scrubber,
     ]);
 
+    local.stageLayout = "single";
     refs = { svgA, svgB, stageWrap, stats, playBtn, scrubber, sculptBtn };
     root.replaceChildren(htmlEl("div", { class: "viz-card" }, [toolbar, subbar, stats, stageWrap, transport]));
     rebuild(true);
@@ -857,7 +892,11 @@ export function createSortingPlate() {
     title: "Sorting",
     engine: "Interactive 3D",
     mount,
-    unmount: stop,
+    unmount() {
+      stop();
+      window.removeEventListener("pointerup", endSculpt);
+      window.removeEventListener("pointercancel", endSculpt);
+    },
     togglePlay,
     stepBy,
     reset() {
@@ -900,10 +939,10 @@ const GRAPH_BRUSHES = [
 
 function generateMazeGrid() {
   const grid = Array.from({ length: GRID_ROWS }, () => Array(GRID_COLS).fill(1));
-  const inBounds = (x, y) => x >= 0 && x < GRID_COLS && y >= 0 && y < GRID_ROWS;
+  const inEvenBounds = (x, y) => x >= 0 && x < GRID_COLS && y >= 0 && y < GRID_ROWS && x % 2 === 0 && y % 2 === 0;
   const dirs = [[2, 0], [0, 2], [-2, 0], [0, -2]];
-  const stack = [[1, 1]];
-  grid[1][1] = 0;
+  const stack = [[0, 0]];
+  grid[0][0] = 0;
 
   while (stack.length > 0) {
     const [cx, cy] = stack[stack.length - 1];
@@ -912,7 +951,7 @@ function generateMazeGrid() {
     for (const [dx, dy] of shuffled) {
       const nx = cx + dx;
       const ny = cy + dy;
-      if (inBounds(nx, ny) && grid[ny][nx] === 1) {
+      if (inEvenBounds(nx, ny) && grid[ny][nx] === 1) {
         grid[cy + dy / 2][cx + dx / 2] = 0;
         grid[ny][nx] = 0;
         stack.push([nx, ny]);
@@ -922,17 +961,28 @@ function generateMazeGrid() {
     }
     if (!carved) stack.pop();
   }
-  // Open 4 braid loops + sprinkle a few weighted hills so A* vs Dijkstra differ visibly
-  for (let i = 0; i < 6; i += 1) {
-    const rx = 2 + Math.floor(Math.random() * (GRID_COLS - 4));
+
+  // Open interior braid passages and weighted hills without ever sealing carved corridors
+  for (let i = 0; i < 8; i += 1) {
+    const rx = 1 + Math.floor(Math.random() * (GRID_COLS - 2));
     const ry = 1 + Math.floor(Math.random() * (GRID_ROWS - 2));
-    grid[ry][rx] = i % 3 === 0 ? 2 : 0;
+    if (grid[ry][rx] === 1) {
+      grid[ry][rx] = i % 3 === 0 ? 2 : 0;
+    }
   }
-  const start = [1, 1];
-  const goal = [GRID_COLS - 2, GRID_ROWS - 2];
+
+  // Open clean corridors along the far rim (col 13 & row 9) so edges never look double-thick
+  for (let y = 0; y < GRID_ROWS; y += 2) {
+    grid[y][GRID_COLS - 1] = 0;
+  }
+  for (let x = 0; x < GRID_COLS; x += 2) {
+    grid[GRID_ROWS - 1][x] = 0;
+  }
+
+  const start = [0, 0];
+  const goal = [GRID_COLS - 2, GRID_ROWS - 2]; // [12, 8]: guaranteed on the carved spanning tree
   grid[start[1]][start[0]] = 0;
   grid[goal[1]][goal[0]] = 0;
-  grid[goal[1]][goal[0] - 1] = 0;
   return { grid, start, goal };
 }
 
@@ -987,19 +1037,22 @@ function solveGridAlgo(algoId, grid, start, goal) {
   const queue = [{ x: sx, y: sy, g: 0, f: Math.abs(sx - gx) + Math.abs(sy - gy) }];
   let found = false;
 
-  const snap = (path = [], cost = 0) => {
+  const snap = (path = [], cost = 0, final = false) => {
     frames.push({
       visited: new Set(visited),
       frontier: new Set(frontier),
       dist: new Map(dist),
       path: path.slice(),
       cost,
+      final,
+      blocked: final && !found,
     });
   };
   snap();
 
   let guard = 0;
-  while (queue.length > 0 && guard < 420) {
+  let expanded = 0;
+  while (queue.length > 0 && guard < 2000) {
     guard += 1;
     let cur;
     if (algoId === "dfs") cur = queue.pop();
@@ -1018,6 +1071,7 @@ function solveGridAlgo(algoId, grid, start, goal) {
     frontier.delete(k);
     if (visited.has(k)) continue;
     visited.add(k);
+    expanded += 1;
 
     if (cur.x === gx && cur.y === gy) {
       found = true;
@@ -1042,7 +1096,7 @@ function solveGridAlgo(algoId, grid, start, goal) {
       }
     }
 
-    if (guard % 2 === 0 || queue.length === 0) snap();
+    if (expanded % 2 === 0 || queue.length === 0) snap();
   }
 
   const finalPath = [];
@@ -1054,7 +1108,7 @@ function solveGridAlgo(algoId, grid, start, goal) {
     }
     finalPath.reverse();
   }
-  snap(finalPath, found ? dist.get(keyOf(gx, gy)) || 0 : 0);
+  snap(finalPath, found ? dist.get(keyOf(gx, gy)) || 0 : 0, true);
   return frames;
 }
 
@@ -1101,7 +1155,9 @@ function solvePrimMst() {
 
 export function createGraphsPlate() {
   const init = makeGraphMap("hills");
-  const cam = createIsoCamera({ cx: 440, cy: 192, yaw: Math.PI / 4, pitch: 0.56, scale: 34 });
+  const W = 880;
+  const H = 384;
+  const cam = createIsoCamera({ cx: 440, cy: 200, yaw: Math.PI / 4, pitch: 0.54, scale: 28.5 });
   const local = {
     algo: "astar",
     mapKind: "hills",
@@ -1114,19 +1170,41 @@ export function createGraphsPlate() {
     playing: true,
     timerId: null,
     beaconRaf: null,
-    beaconT: 0,
+    beaconPts: null,
     hoverCell: null,
     painting: false,
+    paintVal: 1,
+    paintedStroke: new Set(),
     detachOrbit: null,
   };
 
   let refs = {};
+
+  const halfX = GRID_COLS / 2;
+  const halfY = GRID_ROWS / 2;
+  const proj = (gx, gy, z = 0) => cam.proj(gx - halfX, gy - halfY, z / cam.state.scale);
+  const depthOf = (gx, gy, z = 0) => cam.depth(gx - halfX, gy - halfY, z / cam.state.scale);
+
+  function tileHeight(x, y, frame, pathSet) {
+    const cell = local.grid[y][x];
+    const k = keyOf(x, y);
+    if (cell === 1) return 22;
+    if (x === local.start[0] && y === local.start[1]) return 15;
+    if (x === local.goal[0] && y === local.goal[1]) return 15;
+    if (pathSet.has(k)) return cell === 2 ? 16 : 11;
+    if (cell === 2) return frame.visited.has(k) ? 12 : 9.5;
+    if (frame.frontier.has(k)) return 7;
+    if (frame.visited.has(k)) return 3.8;
+    return 2;
+  }
 
   function stopBeacon() {
     if (local.beaconRaf) {
       cancelAnimationFrame(local.beaconRaf);
       local.beaconRaf = null;
     }
+    if (refs.gBeacon) refs.gBeacon.replaceChildren();
+    refs.beaconDot = null;
   }
 
   function stop() {
@@ -1137,25 +1215,41 @@ export function createGraphsPlate() {
     stopBeacon();
   }
 
-  function startBeacon() {
-    stopBeacon();
-    if (prefersReducedMotion()) return;
-    const tick = (now) => {
-      if (!refs.beaconDot || !refs.pathPts || refs.pathPts.length < 2) {
-        local.beaconRaf = null;
-        return;
-      }
-      const pts = refs.pathPts;
-      const segs = pts.length - 1;
-      const cycle = ((now * 0.00042) % 1) * segs;
-      const idx = Math.min(segs - 1, Math.floor(cycle));
-      const frac = cycle - idx;
-      const x = lerp(pts[idx].x, pts[idx + 1].x, frac);
-      const y = lerp(pts[idx].y, pts[idx + 1].y, frac);
-      refs.beaconDot.setAttribute("transform", `translate(${x.toFixed(1)},${y.toFixed(1)})`);
+  function syncBeacon(pts) {
+    local.beaconPts = pts && pts.length >= 2 ? pts : null;
+    if (!local.beaconPts || prefersReducedMotion() || !refs.gBeacon) {
+      stopBeacon();
+      return;
+    }
+    if (!refs.beaconDot) {
+      const dot = svgEl("g", {
+        transform: `translate(${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)})`,
+        "pointer-events": "none",
+      }, [
+        svgEl("circle", { r: 7, fill: "#1d6468", "fill-opacity": 0.2 }),
+        svgEl("circle", { r: 3.6, fill: "#1d6468", stroke: "#ffffff", "stroke-width": 1.5 }),
+      ]);
+      refs.beaconDot = dot;
+      refs.gBeacon.replaceChildren(dot);
+    }
+    if (!local.beaconRaf) {
+      const tick = (now) => {
+        const curPts = local.beaconPts;
+        if (!refs.beaconDot || !curPts || curPts.length < 2) {
+          local.beaconRaf = null;
+          return;
+        }
+        const segs = curPts.length - 1;
+        const cycle = ((now * 0.00038) % 1) * segs;
+        const idx = Math.min(segs - 1, Math.floor(cycle));
+        const frac = cycle - idx;
+        const x = lerp(curPts[idx].x, curPts[idx + 1].x, frac);
+        const y = lerp(curPts[idx].y, curPts[idx + 1].y, frac);
+        refs.beaconDot.setAttribute("transform", `translate(${x.toFixed(1)},${y.toFixed(1)})`);
+        local.beaconRaf = requestAnimationFrame(tick);
+      };
       local.beaconRaf = requestAnimationFrame(tick);
-    };
-    local.beaconRaf = requestAnimationFrame(tick);
+    }
   }
 
   function schedule() {
@@ -1190,55 +1284,134 @@ export function createGraphsPlate() {
     }
   }
 
-  function runSolve(autoPlay = true) {
-    stop();
+  function runSolve(autoPlay = true, jumpToEnd = false) {
+    if (local.timerId) {
+      clearTimeout(local.timerId);
+      local.timerId = null;
+    }
     local.frames =
       local.algo === "mst"
         ? solvePrimMst()
         : solveGridAlgo(local.algo, local.grid, local.start, local.goal);
-    local.cursor = prefersReducedMotion() ? local.frames.length - 1 : 0;
-    local.playing = autoPlay && !prefersReducedMotion();
+    if (jumpToEnd || prefersReducedMotion()) {
+      local.cursor = local.frames.length - 1;
+      local.playing = false;
+    } else {
+      local.cursor = 0;
+      local.playing = autoPlay;
+    }
     render();
     if (local.playing) schedule();
   }
 
-  function paintCell(x, y) {
+  function updateHud() {
+    if (!refs.gHud) return;
+    if (local.algo === "mst" || local.brush === "orbit" || !local.hoverCell) {
+      refs.gHud.replaceChildren();
+      return;
+    }
+    const frame = local.frames[local.cursor] || local.frames[0];
+    if (!frame) {
+      refs.gHud.replaceChildren();
+      return;
+    }
+    const [x, y] = local.hoverCell;
+    if (x < 0 || x >= GRID_COLS || y < 0 || y >= GRID_ROWS) {
+      refs.gHud.replaceChildren();
+      return;
+    }
+    const pathSet = new Set(frame.path || []);
+    const cell = local.grid[y][x];
+    const k = keyOf(x, y);
+    const z1 = tileHeight(x, y, frame, pathSet);
+
+    const p00 = proj(x + 0.05, y + 0.05, z1 + 0.4);
+    const p10 = proj(x + 0.95, y + 0.05, z1 + 0.4);
+    const p11 = proj(x + 0.95, y + 0.95, z1 + 0.4);
+    const p01 = proj(x + 0.05, y + 0.95, z1 + 0.4);
+
+    const hudNodes = [
+      svgEl("polygon", {
+        points: `${p00.x.toFixed(1)},${p00.y.toFixed(1)} ${p10.x.toFixed(1)},${p10.y.toFixed(1)} ${p11.x.toFixed(1)},${p11.y.toFixed(1)} ${p01.x.toFixed(1)},${p01.y.toFixed(1)}`,
+        fill: "rgba(53, 86, 130, 0.12)",
+        stroke: "#17191e",
+        "stroke-width": 1.7,
+        "stroke-linejoin": "round",
+      }),
+    ];
+
+    if (frame.dist && frame.dist.has(k) && cell !== 1) {
+      const gCost = frame.dist.get(k);
+      const hCost = Math.abs(x - local.goal[0]) + Math.abs(y - local.goal[1]);
+      const text = local.algo === "astar" ? `g=${gCost} h=${hCost} f=${gCost + hCost}` : `g=${gCost}`;
+      const tw = text.length * 6.8 + 14;
+      const pos = proj(x + 0.5, y + 0.5, z1 + 14);
+      const hx = Math.max(tw / 2 + 12, Math.min(W - tw / 2 - 12, pos.x));
+      const hy = Math.max(26, Math.min(H - 12, pos.y));
+      hudNodes.push(
+        svgEl("g", { class: "viz-hover-hud" }, [
+          svgEl("rect", {
+            x: hx - tw / 2,
+            y: hy - 18,
+            width: tw,
+            height: 19,
+            rx: 4,
+            fill: "#17191e",
+          }),
+          svgEl(
+            "text",
+            { x: hx, y: hy - 5.5, "text-anchor": "middle", fill: "#ffffff", class: "viz-crosshair-badge" },
+            [text],
+          ),
+        ]),
+      );
+    }
+
+    refs.gHud.replaceChildren(...hudNodes);
+  }
+
+  function applyBrushCell(x, y) {
     if (local.algo === "mst" || local.brush === "orbit") return;
     const isStart = x === local.start[0] && y === local.start[1];
     const isGoal = x === local.goal[0] && y === local.goal[1];
-    if (local.brush === "start" && !isGoal) {
+    const k = keyOf(x, y);
+
+    if (local.brush === "start") {
+      if (isGoal || isStart) return;
       local.start = [x, y];
       local.grid[y][x] = 0;
-    } else if (local.brush === "goal" && !isStart) {
+    } else if (local.brush === "goal") {
+      if (isStart || isGoal) return;
       local.goal = [x, y];
       local.grid[y][x] = 0;
-    } else if (!isStart && !isGoal) {
-      if (local.brush === "wall") local.grid[y][x] = local.grid[y][x] === 1 ? 0 : 1;
-      else if (local.brush === "hill") local.grid[y][x] = local.grid[y][x] === 2 ? 0 : 2;
+    } else {
+      if (isStart || isGoal || local.paintedStroke.has(k)) return;
+      local.paintedStroke.add(k);
+      if (local.grid[y][x] === local.paintVal) return;
+      local.grid[y][x] = local.paintVal;
     }
-    vizAudio.tone(0.45, { dur: 0.06, gain: 0.025 });
-    runSolve(true);
+
+    vizAudio.tone(0.35 + (x / GRID_COLS) * 0.4, { dur: 0.055, gain: 0.022, minGapMs: 40 });
+    // Instant live rerouting while painting so shortest path bends smoothly around walls
+    runSolve(false, true);
   }
 
   function render() {
-    if (!refs.svg) return;
-    const W = 880;
-    const H = 376;
-    const halfX = GRID_COLS / 2;
-    const halfY = GRID_ROWS / 2;
-    const proj = (gx, gy, z = 0) => cam.proj(gx - halfX, gy - halfY, z / 34);
-    const depthOf = (gx, gy, z = 0) => cam.depth(gx - halfX, gy - halfY, z / 34);
-
+    if (!refs.gScene) return;
     const g = svgEl("g");
     const orbitHint =
       local.algo === "mst" || local.brush === "orbit"
         ? "Drag to orbit 3D · Dbl-click reset"
-        : "Click/drag tiles to paint · Alt+drag to orbit 3D";
+        : "Drag tiles to paint live · Alt+drag to orbit 3D";
     g.append(draftingChrome(W, H, orbitHint));
 
+    if (refs.svg) {
+      const canOrbit = local.algo === "mst" || local.brush === "orbit";
+      refs.svg.classList.toggle("viz-orbitable", canOrbit);
+      refs.svg.classList.toggle("is-painting", !canOrbit);
+    }
+
     const frame = local.frames[local.cursor] || local.frames[0];
-    refs.beaconDot = null;
-    refs.pathPts = null;
 
     // 3D base tray box
     g.append(
@@ -1256,15 +1429,18 @@ export function createGraphsPlate() {
     );
 
     if (local.algo === "mst") {
-      stopBeacon();
+      syncBeacon(null);
       const chosenKeys = new Set(frame.chosen.map(([u, v]) => `${u}-${v}`));
       const candKey = frame.candidate ? `${frame.candidate[0]}-${frame.candidate[1]}` : "";
 
+      // Edges drawn at z = 7 beneath hub tops so 3D hubs sit cleanly above links
       for (const [u, v, w] of MST_EDGES) {
         const nu = MST_NODES[u];
         const nv = MST_NODES[v];
-        const a = proj(nu.x, nu.y, 14);
-        const b = proj(nv.x, nv.y, 14);
+        const a = proj(nu.x, nu.y, 7);
+        const b = proj(nv.x, nv.y, 7);
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2;
         const k = `${u}-${v}`;
         const isChosen = chosenKeys.has(k);
         const isCand = candKey === k;
@@ -1274,32 +1450,62 @@ export function createGraphsPlate() {
             y1: a.y,
             x2: b.x,
             y2: b.y,
-            stroke: isChosen ? "#1d6468" : isCand ? "#9a6714" : "#dde1e8",
+            stroke: isChosen ? "#1d6468" : isCand ? "#9a6714" : "#d8dde6",
             "stroke-width": isChosen ? 2.8 : isCand ? 2.2 : 1.15,
             "stroke-dasharray": isCand ? "5 4" : null,
+          }),
+          svgEl("rect", {
+            x: mx - 8,
+            y: my - 8,
+            width: 16,
+            height: 14,
+            rx: 3,
+            fill: "#fcfcfb",
+            "fill-opacity": 0.92,
+            stroke: isChosen ? "#9fd0d0" : isCand ? "#e6c993" : "#e5e8ee",
+            "stroke-width": 0.8,
           }),
           svgEl(
             "text",
             {
-              x: (a.x + b.x) / 2,
-              y: (a.y + b.y) / 2 - 4,
+              x: mx,
+              y: my + 2.5,
               "text-anchor": "middle",
               class: "viz-axis-label",
-              fill: isChosen ? "#14494c" : isCand ? "#9a6714" : "#a3abb8",
+              fill: isChosen ? "#14494c" : isCand ? "#9a6714" : "#8b93a0",
             },
             [String(w)],
           ),
         );
       }
 
+      // True 3D-rotating MST hub columns sorted back-to-front by camera depth
       const sortedNodes = MST_NODES.slice().sort((a, b) => depthOf(a.x, a.y, 0) - depthOf(b.x, b.y, 0));
       for (const node of sortedNodes) {
-        const pt = proj(node.x, node.y, 0);
         const inT = frame.inTree.has(node.id);
+        const h = inT ? 24 : 14;
         const colors = inT
           ? { top: "#e7f5f5", left: "#cde6e6", right: "#add4d4", stroke: "#1d6468", text: "#14494c" }
           : { top: "#ffffff", left: "#f0f2f5", right: "#e0e4ec", stroke: "#8f98a6", text: "#363c46" };
-        g.append(isoPrism(pt.x, pt.y, 15, 7.5, inT ? 20 : 12, colors, { label: node.label, shadow: true }));
+        const hub = isoBox3D(proj, node.x - 0.42, node.y - 0.42, node.x + 0.42, node.y + 0.42, 0, h, colors, {
+          strokeWidth: inT ? 1.45 : 1.05,
+        });
+        const topC = proj(node.x, node.y, h);
+        hub.append(
+          svgEl(
+            "text",
+            {
+              x: topC.x,
+              y: topC.y + 3.5,
+              "text-anchor": "middle",
+              fill: colors.text,
+              class: "viz-iso-wafer-val",
+              "pointer-events": "none",
+            },
+            [node.label],
+          ),
+        );
+        g.append(hub);
       }
 
       if (refs.stats) {
@@ -1311,11 +1517,18 @@ export function createGraphsPlate() {
         );
       }
     } else {
-      const pathSet = new Set(frame.path || []);
+      const pathArr = frame.path || [];
+      const pathSet = new Set(pathArr);
+      const pathIndex = new Map();
+      const pathCoords = pathArr.map((k, idx) => {
+        pathIndex.set(k, idx);
+        const [px, py] = k.split(",").map(Number);
+        return [px, py];
+      });
       const startKey = keyOf(local.start[0], local.start[1]);
       const goalKey = keyOf(local.goal[0], local.goal[1]);
 
-      // Painter's depth-sort all 140 cells dynamically for ANY 3D camera yaw!
+      // Painter's depth-sort all 140 cells dynamically for ANY 3D camera yaw
       const cells = [];
       for (let y = 0; y < GRID_ROWS; y += 1) {
         for (let x = 0; x < GRID_COLS; x += 1) {
@@ -1323,8 +1536,6 @@ export function createGraphsPlate() {
         }
       }
       cells.sort((a, b) => a.d - b.d);
-
-      let hudInfo = null;
 
       for (const { x, y } of cells) {
         const cell = local.grid[y][x];
@@ -1334,58 +1545,73 @@ export function createGraphsPlate() {
         const isPath = pathSet.has(k);
         const isFrontier = frame.frontier.has(k);
         const isVisited = frame.visited.has(k);
-        const isHover = local.hoverCell && local.hoverCell[0] === x && local.hoverCell[1] === y;
+        const z1 = tileHeight(x, y, frame, pathSet);
 
-        let z1 = 2;
         let colors = { top: "#ffffff", left: "#f4f5f7", right: "#e6e9ef", stroke: "#dde1e8" };
-
         if (cell === 1) {
-          z1 = 22;
           colors = { top: "#384152", left: "#28303e", right: "#1d232e", stroke: "#17191e" };
         } else if (isStart) {
-          z1 = 15;
           colors = { top: "#eef3f9", left: "#cdddf0", right: "#aac5e5", stroke: "#355682" };
         } else if (isGoal) {
-          z1 = 15;
           colors = { top: "#fdf2f2", left: "#f3d1d1", right: "#e3b2b2", stroke: "#9e3434" };
         } else if (isPath) {
-          z1 = cell === 2 ? 16 : 11;
           colors = { top: "#e3f3f3", left: "#c4e4e4", right: "#9fd0d0", stroke: "#1d6468" };
         } else if (cell === 2) {
-          z1 = isVisited ? 12 : 9.5;
           colors = isVisited
             ? { top: "#f5ead6", left: "#e8d5b3", right: "#d7be92", stroke: "#9a6714" }
             : { top: "#faf4e8", left: "#efe2c8", right: "#e1cea9", stroke: "#b89046" };
         } else if (isFrontier) {
-          z1 = 7;
           colors = { top: "#e6eff9", left: "#cdddf0", right: "#b3cbe6", stroke: "#355682" };
         } else if (isVisited) {
-          z1 = 3.8;
           colors = { top: "#f1f5fa", left: "#e3eaf3", right: "#d4dfec", stroke: "#c4d2e4" };
         }
 
         const slab = isoBox3D(proj, x + 0.05, y + 0.05, x + 0.95, y + 0.95, 0, z1, colors, {
-          strokeWidth: isHover ? 1.7 : isPath || isStart || isGoal ? 1.2 : 0.75,
+          className: "viz-grid-tile",
+          strokeWidth: isPath || isStart || isGoal ? 1.15 : 0.75,
         });
+        slab.dataset.gx = String(x);
+        slab.dataset.gy = String(y);
+        slab.dataset.cell = String(cell);
         slab.style.cursor = local.brush === "orbit" ? "grab" : "pointer";
-        slab.addEventListener("pointerdown", (e) => {
-          if (local.brush === "orbit" || e.altKey) return;
-          local.painting = true;
-          paintCell(x, y);
-        });
-        slab.addEventListener("pointerenter", () => {
-          if (local.painting && (local.brush === "wall" || local.brush === "hill")) {
-            paintCell(x, y);
-          } else if (local.brush !== "orbit") {
-            local.hoverCell = [x, y];
-            if (!local.playing) render();
-          }
-        });
-        g.append(slab);
+
+        // Draw shortest-path surface segments INSIDE the tile's painter-sorted <g>
+        // so taller foreground walls physically occlude paths behind them in true 3D
+        if (isPath && pathArr.length > 1) {
+          const pIdx = pathIndex.get(k);
+          const centerPt = proj(x + 0.5, y + 0.5, z1 + 1.4);
+          const connectNeighbor = (nIdx) => {
+            if (nIdx < 0 || nIdx >= pathCoords.length) return;
+            const [nx, ny] = pathCoords[nIdx];
+            const nz1 = tileHeight(nx, ny, frame, pathSet);
+            const mx = (x + nx + 1) / 2;
+            const my = (y + ny + 1) / 2;
+            const edgePt = proj(mx, my, (z1 + nz1) / 2 + 1.4);
+            // Leave clear breathing room around S and G center labels
+            const startPt =
+              isStart || isGoal
+                ? { x: lerp(centerPt.x, edgePt.x, 0.42), y: lerp(centerPt.y, edgePt.y, 0.42) }
+                : centerPt;
+            slab.append(
+              svgEl("line", {
+                x1: startPt.x.toFixed(1),
+                y1: startPt.y.toFixed(1),
+                x2: edgePt.x.toFixed(1),
+                y2: edgePt.y.toFixed(1),
+                stroke: "#1d6468",
+                "stroke-width": 2.8,
+                "stroke-linecap": "round",
+                "pointer-events": "none",
+              }),
+            );
+          };
+          connectNeighbor(pIdx - 1);
+          connectNeighbor(pIdx + 1);
+        }
 
         if (isStart || isGoal) {
-          const c = proj(x + 0.5, y + 0.5, z1);
-          g.append(
+          const c = proj(x + 0.5, y + 0.5, z1 + 0.6);
+          slab.append(
             svgEl(
               "text",
               {
@@ -1393,6 +1619,9 @@ export function createGraphsPlate() {
                 y: c.y + 3.5,
                 "text-anchor": "middle",
                 fill: isStart ? "#254063" : "#7f2727",
+                stroke: isStart ? "#eef3f9" : "#fdf2f2",
+                "stroke-width": 2.8,
+                "paint-order": "stroke",
                 class: "viz-iso-wafer-val",
                 "pointer-events": "none",
               },
@@ -1401,94 +1630,48 @@ export function createGraphsPlate() {
           );
         }
 
-        if (isHover && frame.dist && frame.dist.has(k) && cell !== 1) {
-          const gCost = frame.dist.get(k);
-          const hCost = Math.abs(x - local.goal[0]) + Math.abs(y - local.goal[1]);
-          const pos = proj(x + 0.5, y + 0.5, z1 + 14);
-          hudInfo = {
-            x: pos.x,
-            y: pos.y,
-            text: local.algo === "astar" ? `g=${gCost} h=${hCost} f=${gCost + hCost}` : `g=${gCost}`,
-          };
-        }
+        g.append(slab);
       }
 
-      // Floating path ribbon + glowing animated beacon orb
-      if (frame.path && frame.path.length > 1) {
-        const pts = frame.path.map((k) => {
-          const [px, py] = k.split(",").map(Number);
-          const h = local.grid[py][px] === 2 ? 18 : 13;
-          return proj(px + 0.5, py + 0.5, h);
+      if (pathCoords.length > 1) {
+        const pts = pathCoords.map(([px, py]) => {
+          const z1 = tileHeight(px, py, frame, pathSet);
+          return proj(px + 0.5, py + 0.5, z1 + 2.2);
         });
-        const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-        const beacon = svgEl("g", { transform: `translate(${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)})`, "pointer-events": "none" }, [
-          svgEl("circle", { r: 7.5, fill: "#1d6468", "fill-opacity": 0.22 }),
-          svgEl("circle", { r: 4, fill: "#1d6468", stroke: "#ffffff", "stroke-width": 1.6 }),
-        ]);
-        g.append(
-          svgEl("path", {
-            d,
-            fill: "none",
-            stroke: "#1d6468",
-            "stroke-width": 2.6,
-            "stroke-linecap": "round",
-            "stroke-linejoin": "round",
-            "pointer-events": "none",
-          }),
-          beacon,
-        );
-        refs.beaconDot = beacon;
-        refs.pathPts = pts;
-        startBeacon();
+        syncBeacon(pts);
       } else {
-        stopBeacon();
-      }
-
-      // Live A* / Dijkstra heuristic HUD pill above hovered tile
-      if (hudInfo) {
-        const tw = hudInfo.text.length * 6.8 + 14;
-        g.append(
-          svgEl("g", { "pointer-events": "none" }, [
-            svgEl("rect", {
-              x: hudInfo.x - tw / 2,
-              y: hudInfo.y - 18,
-              width: tw,
-              height: 19,
-              rx: 4,
-              fill: "#17191e",
-            }),
-            svgEl(
-              "text",
-              { x: hudInfo.x, y: hudInfo.y - 5.5, "text-anchor": "middle", fill: "#ffffff", class: "viz-crosshair-badge" },
-              [hudInfo.text],
-            ),
-          ]),
-        );
+        syncBeacon(null);
       }
 
       if (refs.stats) {
-        const len = frame.path ? Math.max(0, frame.path.length - 1) : 0;
+        const len = pathArr.length > 1 ? pathArr.length - 1 : 0;
+        const isBlocked = Boolean(frame.blocked || (local.cursor >= local.frames.length - 1 && len === 0));
         refs.stats.replaceChildren(
           statPill("Visited", String(frame.visited.size)),
           statPill("Frontier", String(frame.frontier.size)),
-          statPill("Path", len > 0 ? `${len} hops` : "-", len > 0 ? "teal" : ""),
+          statPill("Path", len > 0 ? `${len} hops` : isBlocked ? "Blocked" : "-", len > 0 ? "teal" : isBlocked ? "warn" : ""),
           statPill("Cost", frame.cost > 0 ? String(frame.cost) : "-"),
         );
       }
     }
 
-    refs.svg.replaceChildren(g);
+    refs.gScene.replaceChildren(g);
+    updateHud();
     syncControls();
   }
 
   const endPaint = () => {
     local.painting = false;
+    local.paintedStroke.clear();
   };
 
   function togglePlay() {
     if (local.playing) {
       local.playing = false;
-      if (local.timerId) clearTimeout(local.timerId);
+      if (local.timerId) {
+        clearTimeout(local.timerId);
+        local.timerId = null;
+      }
       syncControls();
     } else {
       if (local.cursor >= local.frames.length - 1) local.cursor = 0;
@@ -1500,18 +1683,24 @@ export function createGraphsPlate() {
 
   function stepBy(delta) {
     local.playing = false;
-    if (local.timerId) clearTimeout(local.timerId);
+    if (local.timerId) {
+      clearTimeout(local.timerId);
+      local.timerId = null;
+    }
     local.cursor = Math.max(0, Math.min(local.frames.length - 1, local.cursor + delta));
     render();
   }
 
   function mount(root) {
     window.addEventListener("pointerup", endPaint);
+    window.addEventListener("pointercancel", endPaint);
+
     const algoSeg = makeSegmented(GRAPH_ALGOS, () => local.algo, (id) => {
       local.algo = id;
       brushWrap.hidden = id === "mst";
       subbar.hidden = id === "mst";
       mapWrap.hidden = id === "mst";
+      local.hoverCell = null;
       runSolve(true);
     });
     const mapSeg = makeSegmented(GRAPH_MAPS, () => local.mapKind, (id) => {
@@ -1520,10 +1709,12 @@ export function createGraphsPlate() {
       local.grid = m.grid;
       local.start = m.start;
       local.goal = m.goal;
+      local.hoverCell = null;
       runSolve(true);
     });
     const brushSeg = makeSegmented(GRAPH_BRUSHES, () => local.brush, (id) => {
       local.brush = id;
+      local.hoverCell = null;
       render();
     });
 
@@ -1547,73 +1738,84 @@ export function createGraphsPlate() {
       "aria-label": "Graph search timeline",
       onInput: (e) => {
         local.playing = false;
-        if (local.timerId) clearTimeout(local.timerId);
+        if (local.timerId) {
+          clearTimeout(local.timerId);
+          local.timerId = null;
+        }
         local.cursor = Number(e.target.value);
         render();
       },
     });
 
-    const svg = svgEl("svg", {
-      class: "viz-svg",
-      viewBox: "0 0 880 376",
-      role: "img",
-      "aria-label": "Isometric 3D graph pathfinding and MST terrain",
+    const gScene = svgEl("g", { class: "viz-scene" });
+    const gBeacon = svgEl("g", { class: "viz-beacon", "pointer-events": "none" });
+    const gHud = svgEl("g", { class: "viz-hud", "pointer-events": "none" });
+    const svg = svgEl(
+      "svg",
+      {
+        class: "viz-svg",
+        viewBox: `0 0 ${W} ${H}`,
+        role: "img",
+        "aria-label": "Isometric 3D graph pathfinding and MST terrain",
+      },
+      [gScene, gBeacon, gHud],
+    );
+
+    const cellFromEvent = (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const tile = el && el.closest ? el.closest("[data-gx][data-gy]") : null;
+      if (!tile || !svg.contains(tile)) return null;
+      return [Number(tile.dataset.gx), Number(tile.dataset.gy)];
+    };
+
+    svg.addEventListener("pointerdown", (e) => {
+      if (local.algo === "mst" || local.brush === "orbit" || e.altKey || e.button !== 0) return;
+      const cell = cellFromEvent(e);
+      if (!cell) return;
+      const [x, y] = cell;
+      local.painting = true;
+      local.paintedStroke.clear();
+      if (local.brush === "wall") local.paintVal = local.grid[y][x] === 1 ? 0 : 1;
+      else if (local.brush === "hill") local.paintVal = local.grid[y][x] === 2 ? 0 : 2;
+      local.hoverCell = cell;
+      applyBrushCell(x, y);
     });
+
+    svg.addEventListener("pointermove", (e) => {
+      if (local.algo === "mst" || local.brush === "orbit") return;
+      const cell = cellFromEvent(e);
+      if (local.painting) {
+        if (cell) {
+          local.hoverCell = cell;
+          applyBrushCell(cell[0], cell[1]);
+        }
+        return;
+      }
+      const prev = local.hoverCell;
+      const same = (!prev && !cell) || (prev && cell && prev[0] === cell[0] && prev[1] === cell[1]);
+      if (!same) {
+        local.hoverCell = cell;
+        updateHud();
+      }
+    });
+
     svg.addEventListener("pointerleave", () => {
       if (local.hoverCell) {
         local.hoverCell = null;
-        if (!local.playing) render();
+        updateHud();
       }
     });
 
     local.detachOrbit = attachOrbitDrag(svg, cam, render, {
-      enabled: () => true,
-      minPitch: 0.28,
-      maxPitch: 1.04,
-      requireAlt: false,
+      enabled: (e) => local.algo === "mst" || local.brush === "orbit" || Boolean(e && (e.altKey || e.button === 1)),
+      allowDblReset: () =>
+        local.algo === "mst" ||
+        local.brush === "orbit" ||
+        Math.abs(cam.state.yaw - cam.state.defaultYaw) > 0.01 ||
+        Math.abs(cam.state.pitch - cam.state.defaultPitch) > 0.01,
+      minPitch: 0.3,
+      maxPitch: 0.76,
     });
-    // Override pointerdown gating: only orbit directly when MST or Orbit brush, or Alt held!
-    local.detachOrbit();
-    let orbDown = false;
-    let orbStartX = 0;
-    let orbStartY = 0;
-    let orbYaw = 0;
-    let orbPitch = 0;
-    const onOrbDown = (e) => {
-      const allow = local.algo === "mst" || local.brush === "orbit" || e.altKey || e.button === 1;
-      if (!allow) return;
-      orbDown = true;
-      orbStartX = e.clientX;
-      orbStartY = e.clientY;
-      orbYaw = cam.state.yaw;
-      orbPitch = cam.state.pitch;
-      svg.classList.add("is-orbiting");
-    };
-    const onOrbMove = (e) => {
-      if (!orbDown) return;
-      cam.state.yaw = orbYaw + (e.clientX - orbStartX) * 0.0075;
-      cam.state.pitch = Math.max(0.28, Math.min(1.04, orbPitch + (e.clientY - orbStartY) * 0.0055));
-      render();
-    };
-    const onOrbUp = () => {
-      if (!orbDown) return;
-      orbDown = false;
-      svg.classList.remove("is-orbiting");
-    };
-    const onOrbDbl = () => {
-      cam.reset();
-      render();
-    };
-    svg.addEventListener("pointerdown", onOrbDown);
-    window.addEventListener("pointermove", onOrbMove);
-    window.addEventListener("pointerup", onOrbUp);
-    svg.addEventListener("dblclick", onOrbDbl);
-    local.detachOrbit = () => {
-      svg.removeEventListener("pointerdown", onOrbDown);
-      window.removeEventListener("pointermove", onOrbMove);
-      window.removeEventListener("pointerup", onOrbUp);
-      svg.removeEventListener("dblclick", onOrbDbl);
-    };
 
     const stats = htmlEl("div", { class: "viz-stat-strip" });
     const toolbar = htmlEl("div", { class: "viz-toolbar" }, [
@@ -1626,7 +1828,7 @@ export function createGraphsPlate() {
       scrubber,
     ]);
 
-    refs = { svg, stats, playBtn, scrubber };
+    refs = { svg, gScene, gBeacon, gHud, stats, playBtn, scrubber };
     root.replaceChildren(
       htmlEl("div", { class: "viz-card" }, [
         toolbar,
@@ -1646,6 +1848,7 @@ export function createGraphsPlate() {
     unmount() {
       stop();
       window.removeEventListener("pointerup", endPaint);
+      window.removeEventListener("pointercancel", endPaint);
       if (local.detachOrbit) local.detachOrbit();
     },
     togglePlay,
@@ -1749,6 +1952,15 @@ function countTree(root) {
   return root ? 1 + countTree(root.left) + countTree(root.right) : 0;
 }
 
+function treeContains(root, val) {
+  let cur = root;
+  while (cur) {
+    if (val === cur.val) return true;
+    cur = val < cur.val ? cur.left : cur.right;
+  }
+  return false;
+}
+
 function traverseTree(root, mode) {
   const order = [];
   if (!root) return order;
@@ -1776,17 +1988,33 @@ function traverseTree(root, mode) {
 
 function computeTreeLayout(root, W, H) {
   const maxH = Math.max(1, bstHeight(root));
-  const lvlGap = Math.min(64, (H - 80) / Math.max(1, maxH - 1 || 1));
+  const topY = 46;
+  const botY = H - 38;
+  const lvlGap = maxH <= 1 ? 0 : Math.min(64, (botY - topY) / (maxH - 1));
   const map = new Map();
-  function place(node, x, y, spread) {
+  if (!root) return { map, maxH, lvlGap, count: 0 };
+
+  // In-order rank X layout guarantees strictly increasing X with zero overlap and zero edge clipping
+  const ordered = [];
+  function inOrder(node, depth) {
     if (!node) return;
-    map.set(node.val, { node, x, y });
-    const nextSpread = Math.max(28, spread * 0.52);
-    if (node.left) place(node.left, x - spread, y + lvlGap, nextSpread);
-    if (node.right) place(node.right, x + spread, y + lvlGap, nextSpread);
+    inOrder(node.left, depth + 1);
+    ordered.push({ node, depth });
+    inOrder(node.right, depth + 1);
   }
-  if (root) place(root, W / 2, 46, Math.min(185, W * 0.22));
-  return { map, maxH, lvlGap };
+  inOrder(root, 0);
+
+  const count = ordered.length;
+  const padX = 56;
+  const spanW = Math.min(W - padX * 2, Math.max(160, (count - 1) * 74));
+  const startX = (W - spanW) / 2;
+
+  ordered.forEach(({ node, depth }, rank) => {
+    const x = count <= 1 ? W / 2 : startX + (rank / (count - 1)) * spanW;
+    const y = topY + depth * lvlGap;
+    map.set(node.val, { node, x, y, depth });
+  });
+  return { map, maxH, lvlGap, count };
 }
 
 export function createTreesPlate() {
@@ -1990,7 +2218,12 @@ export function createTreesPlate() {
     local.rotBadge = null;
 
     if (local.mode === "heap") {
-      if (local.heap.length >= 15) return;
+      if (local.heap.length >= 15) {
+        local.lastOp = "Heap full (15)";
+        vizAudio.thud();
+        render();
+        return;
+      }
       const h = local.heap.slice();
       h.push(val);
       const steps = [{ heap: h.slice(), pair: null, active: val, note: `push(${val})` }];
@@ -2003,6 +2236,21 @@ export function createTreesPlate() {
         i = p;
       }
       animateHeapSteps(steps, `push(${val}) -> [${i}]`);
+      return;
+    }
+
+    if (treeContains(local.root, val)) {
+      local.activeVal = val;
+      local.lastOp = `${val} exists`;
+      vizAudio.tone(0.3, { dur: 0.08 });
+      render();
+      return;
+    }
+
+    if (countTree(local.root) >= 22) {
+      local.lastOp = "Max 22 nodes";
+      vizAudio.thud();
+      render();
       return;
     }
 
@@ -2107,11 +2355,34 @@ export function createTreesPlate() {
     const gNodes = svgEl("g");
 
     gStrata.append(
-      draftingChrome(W, H, local.mode === "heap" ? "Tree & backing array stay in sync" : "Click any node to delete & rebalance"),
+      draftingChrome(
+        W,
+        H,
+        local.mode === "heap" ? "Click [0] to pop min · Array & tree stay in sync" : "Click any node to delete & rebalance",
+        "top",
+      ),
     );
 
     if (local.mode === "heap") {
       const h = local.heap;
+      if (h.length === 0) {
+        gNodes.append(
+          svgEl("text", { x: W / 2, y: H / 2, "text-anchor": "middle", class: "viz-axis-title", fill: "#8f98a6" }, [
+            "Heap empty · click + Insert or + Rand",
+          ]),
+        );
+        if (refs.stats) {
+          refs.stats.replaceChildren(
+            statPill("Min", "-"),
+            statPill("Size", "0"),
+            statPill("Height", "0"),
+            statPill("Op", local.lastOp),
+          );
+        }
+        refs.svg.replaceChildren(gStrata, gEdges, gNodes);
+        return;
+      }
+
       const treeH = 224;
       const maxLevel = Math.max(0, Math.floor(Math.log2(Math.max(1, h.length))));
       for (let lvl = 0; lvl <= maxLevel; lvl += 1) {
@@ -2159,7 +2430,13 @@ export function createTreesPlate() {
         const isSwapping = swapSet.has(c.idx);
         const isAct = local.activeVal === c.val;
         const r = 18;
-        const ng = svgEl("g", { transform: `translate(${c.x.toFixed(1)},${c.y.toFixed(1)})` });
+        const ng = svgEl("g", {
+          transform: `translate(${c.x.toFixed(1)},${c.y.toFixed(1)})`,
+          style: isMin ? "cursor:pointer" : null,
+        });
+        if (isMin) {
+          ng.addEventListener("click", doPopMin);
+        }
         ng.append(
           svgEl("ellipse", {
             cx: 0,
@@ -2234,7 +2511,25 @@ export function createTreesPlate() {
         );
       }
     } else {
-      const { map, maxH, lvlGap } = computeTreeLayout(local.root, W, H);
+      const { map, maxH, lvlGap, count } = computeTreeLayout(local.root, W, H);
+      if (count === 0) {
+        gNodes.append(
+          svgEl("text", { x: W / 2, y: H / 2, "text-anchor": "middle", class: "viz-axis-title", fill: "#8f98a6" }, [
+            "Tree empty · click + Insert or Sorted 10..70",
+          ]),
+        );
+        if (refs.stats) {
+          refs.stats.replaceChildren(
+            statPill("Nodes", "0"),
+            statPill("Height", "0"),
+            statPill(local.mode === "avl" ? "Rotations" : "Balance", local.mode === "avl" ? String(local.rotations) : "Empty"),
+            statPill("Op", local.lastOp),
+          );
+        }
+        refs.svg.replaceChildren(gStrata, gEdges, gNodes);
+        return;
+      }
+
       const t = easeOutCubic(local.morphT);
 
       for (let d = 0; d < maxH; d += 1) {
@@ -2277,6 +2572,7 @@ export function createTreesPlate() {
       }
 
       const visitedInWalk = new Set(local.walkOrder.slice(0, Math.max(0, local.walkIdx)));
+      const r = count > 14 ? 15 : 18;
 
       for (const [val] of map) {
         const pos = interpPos(val);
@@ -2285,11 +2581,14 @@ export function createTreesPlate() {
         const isVisited = visitedInWalk.has(node.val);
         const bf = bstBalance(node);
         const unbalanced = Math.abs(bf) > 1;
-        const r = 18;
 
         const ng = svgEl("g", {
+          class: "viz-bst-node",
           transform: `translate(${x.toFixed(1)},${y.toFixed(1)})`,
           style: "cursor:pointer",
+          "data-node-val": String(node.val),
+          "data-node-x": x.toFixed(1),
+          "data-node-y": y.toFixed(1),
         });
         ng.addEventListener("click", () => doDeleteNode(node.val));
 
@@ -2398,7 +2697,12 @@ export function createTreesPlate() {
       class: "viz-btn",
       text: "+ Rand",
       onClick: () => {
-        const v = Math.floor(Math.random() * 89 + 5);
+        let v = Math.floor(Math.random() * 89 + 5);
+        if (local.mode !== "heap") {
+          for (let tries = 0; tries < 30 && treeContains(local.root, v); tries += 1) {
+            v = Math.floor(Math.random() * 89 + 5);
+          }
+        }
         valInput.value = String(v);
         doInsert(v);
       },
@@ -2494,10 +2798,12 @@ function hashKey(key, mod) {
 
 const SAMPLE_KEYS = ["cpu", "ram", "jit", "ast", "lru", "tcp", "wal", "bpf", "elf", "avx", "cas", "tls", "dma", "mmu"];
 const LRU_KEYS = ["A", "B", "C", "D", "E", "F", "G", "H"];
+const MAX_HASH_CAP = 16;
 
 export function createHashingPlate() {
   const local = {
     mode: "chaining",
+    hashMode: "chaining",
     cap: 8,
     chains: Array.from({ length: 8 }, () => []),
     slots: Array(8).fill(null),
@@ -2530,6 +2836,10 @@ export function createHashingPlate() {
     }
   }
 
+  function currentHashKeys() {
+    return local.hashMode === "chaining" ? local.chains.flat() : local.slots.filter(Boolean);
+  }
+
   function resetHash(cap = 8) {
     local.cap = cap;
     local.chains = Array.from({ length: cap }, () => []);
@@ -2540,16 +2850,34 @@ export function createHashingPlate() {
     for (const k of ["cpu", "jit", "wal", "tcp"]) insertHash(k, true);
   }
 
+  function migrateHashMode(nextMode) {
+    const keys = currentHashKeys();
+    local.mode = nextMode;
+    local.hashMode = nextMode;
+    if (nextMode === "probing" && keys.length > local.cap) {
+      local.cap = Math.min(MAX_HASH_CAP, Math.max(local.cap, keys.length));
+    }
+    local.chains = Array.from({ length: local.cap }, () => []);
+    local.slots = Array(local.cap).fill(null);
+    local.probeTrail = [];
+    local.lastBucket = -1;
+    local.collisions = 0;
+    for (const k of keys) insertHash(k, true);
+  }
+
   function insertHash(rawKey, silent = false) {
     const key = String(rawKey || "").trim().slice(0, 6);
     if (!key) return;
+    const activeMode = local.mode === "lru" ? local.hashMode : local.mode;
     const raw = hashRaw(key);
-    const h = raw % local.cap;
     local.lastKey = key;
     local.lastRawHash = raw;
     let collided = false;
+    let targetBucket = raw % local.cap;
 
-    if (local.mode === "chaining") {
+    if (activeMode === "chaining") {
+      const h = raw % local.cap;
+      targetBucket = h;
       if (!local.chains[h].includes(key)) {
         if (local.chains[h].length > 0 && !silent) {
           local.collisions += 1;
@@ -2560,33 +2888,54 @@ export function createHashingPlate() {
       local.probeTrail = [h];
       local.lastBucket = h;
     } else {
-      const filled = local.slots.filter(Boolean).length;
-      if (filled >= local.cap) rehash(local.cap * 2);
-      const start = raw % local.cap;
-      const trail = [];
-      for (let step = 0; step < local.cap; step += 1) {
-        const idx = (start + step) % local.cap;
-        trail.push(idx);
-        if (local.slots[idx] === key) {
-          local.probeTrail = trail;
-          local.lastBucket = idx;
-          break;
+      const existingIdx = local.slots.indexOf(key);
+      if (existingIdx >= 0) {
+        const start = raw % local.cap;
+        const trail = [];
+        for (let step = 0; step < local.cap; step += 1) {
+          const idx = (start + step) % local.cap;
+          trail.push(idx);
+          if (idx === existingIdx) break;
         }
-        if (local.slots[idx] === null) {
-          if (step > 0 && !silent) {
-            local.collisions += 1;
-            collided = true;
+        local.probeTrail = trail;
+        local.lastBucket = existingIdx;
+        targetBucket = existingIdx;
+      } else {
+        const filled = local.slots.filter(Boolean).length;
+        if (filled >= local.cap) {
+          if (local.cap < MAX_HASH_CAP) {
+            rehash(Math.min(MAX_HASH_CAP, local.cap * 2), true);
+          } else {
+            local.probeTrail = [];
+            if (!silent) {
+              vizAudio.thud();
+              render();
+            }
+            return;
           }
-          local.slots[idx] = key;
-          local.probeTrail = trail;
-          local.lastBucket = idx;
-          break;
+        }
+        const start = raw % local.cap;
+        const trail = [];
+        for (let step = 0; step < local.cap; step += 1) {
+          const idx = (start + step) % local.cap;
+          trail.push(idx);
+          if (local.slots[idx] === null) {
+            if (step > 0 && !silent) {
+              local.collisions += 1;
+              collided = true;
+            }
+            local.slots[idx] = key;
+            local.probeTrail = trail;
+            local.lastBucket = idx;
+            targetBucket = idx;
+            break;
+          }
         }
       }
     }
     if (!silent) {
       if (collided) vizAudio.chord([1, 3], 0.032, 0.16);
-      else vizAudio.tone(h / Math.max(1, local.cap - 1));
+      else vizAudio.tone(targetBucket / Math.max(1, local.cap - 1));
       render();
     }
   }
@@ -2595,20 +2944,43 @@ export function createHashingPlate() {
     if (local.mode === "chaining") {
       local.chains[bucketIdx] = local.chains[bucketIdx].filter((k) => k !== key);
     } else {
+      // Knuth linear-probing cluster repair: clear deleted slot and re-insert contiguous followers
       local.slots[bucketIdx] = null;
+      const cluster = [];
+      for (let step = 1; step < local.cap; step += 1) {
+        const idx = (bucketIdx + step) % local.cap;
+        if (local.slots[idx] === null) break;
+        cluster.push(local.slots[idx]);
+        local.slots[idx] = null;
+      }
+      for (const ck of cluster) {
+        const start = hashRaw(ck) % local.cap;
+        for (let step = 0; step < local.cap; step += 1) {
+          const idx = (start + step) % local.cap;
+          if (local.slots[idx] === null) {
+            local.slots[idx] = ck;
+            break;
+          }
+        }
+      }
     }
     local.probeTrail = [];
+    local.lastBucket = -1;
     vizAudio.thud();
     render();
   }
 
   function forceCollision() {
+    if (local.mode === "probing" && local.slots.filter(Boolean).length >= MAX_HASH_CAP) {
+      vizAudio.thud();
+      return;
+    }
     const occupied =
       local.mode === "chaining"
         ? local.chains.findIndex((c) => c.length > 0)
         : local.slots.findIndex((s) => s !== null);
     const target = occupied >= 0 ? occupied : 0;
-    for (let n = 1; n < 240; n += 1) {
+    for (let n = 1; n < 400; n += 1) {
       const cand = `k${n}`;
       if (hashKey(cand, local.cap) === target) {
         const exists =
@@ -2623,9 +2995,8 @@ export function createHashingPlate() {
 
   function runHashStress() {
     stop();
-    const pool = SAMPLE_KEYS.filter(
-      (k) => !(local.mode === "chaining" ? local.chains.flat().includes(k) : local.slots.includes(k)),
-    );
+    const existing = currentHashKeys();
+    const pool = SAMPLE_KEYS.filter((k) => !existing.includes(k));
     const batch = pool.slice(0, 6);
     let i = 0;
     const step = () => {
@@ -2636,15 +3007,20 @@ export function createHashingPlate() {
     step();
   }
 
-  function rehash(nextCap) {
-    const keys = local.mode === "chaining" ? local.chains.flat() : local.slots.filter(Boolean);
-    local.cap = Math.min(12, nextCap);
+  function rehash(nextCap, silent = false) {
+    const keys = currentHashKeys();
+    const minNeeded = local.hashMode === "probing" ? keys.length : 8;
+    local.cap = Math.max(Math.min(MAX_HASH_CAP, minNeeded), Math.min(MAX_HASH_CAP, nextCap));
     local.chains = Array.from({ length: local.cap }, () => []);
     local.slots = Array(local.cap).fill(null);
+    local.probeTrail = [];
+    local.lastBucket = -1;
     local.collisions = 0;
     for (const k of keys) insertHash(k, true);
-    vizAudio.chord([0, 4, 7], 0.036, 0.28);
-    render();
+    if (!silent) {
+      vizAudio.chord([0, 4, 7], 0.036, 0.28);
+      render();
+    }
   }
 
   function animateLruFlight(prevOrder, evicted) {
@@ -2672,7 +3048,8 @@ export function createHashingPlate() {
     local.lruRaf = requestAnimationFrame(tick);
   }
 
-  function accessLru(key) {
+  function accessLru(key, fromUser = false) {
+    if (fromUser) stop();
     const prevOrder = local.lruList.slice();
     const idx = local.lruList.indexOf(key);
     let evicted = null;
@@ -2843,7 +3220,7 @@ export function createHashingPlate() {
           label: item.key,
         });
         prism.style.cursor = "pointer";
-        prism.addEventListener("click", () => accessLru(item.key));
+        prism.addEventListener("click", () => accessLru(item.key, true));
         g.append(prism);
       }
 
@@ -2867,12 +3244,16 @@ export function createHashingPlate() {
       }
     } else {
       const m = local.cap;
-      const startX = 95;
-      const endX = W - 95;
+      const startX = m > 12 ? 64 : 95;
+      const endX = W - startX;
       const stepX = (endX - startX) / Math.max(1, m - 1);
-      const baseY = local.mode === "chaining" ? 148 : 238;
+      const baseY = local.mode === "chaining" ? 128 : 238;
       const rx = Math.min(28, stepX * 0.38);
       const ry = rx * 0.46;
+      const maxChain = local.mode === "chaining" ? Math.max(1, ...local.chains.map((c) => c.length)) : 1;
+      const chainStart = baseY + 46;
+      const chainStep = maxChain <= 1 ? 46 : Math.min(46, Math.max(24, (H - 28 - chainStart) / (maxChain - 1)));
+      const waferH = chainStep < 34 ? 11 : 15;
 
       // Live Hash Function Pipeline Banner at top of canvas
       if (local.lastKey && local.lastBucket >= 0) {
@@ -2947,35 +3328,38 @@ export function createHashingPlate() {
           g.append(isoPrism(cx, baseY, rx, ry, 14, bColors, { label: `[${i}]` }));
 
           items.forEach((k, ci) => {
-            const cy = baseY + 56 + ci * 50;
-            const prevBottom = (ci === 0 ? baseY : cy - 50) + ry;
-            const nextTop = cy - 16 - ry * 0.9;
+            const cy = chainStart + ci * chainStep;
+            const prevBottom = (ci === 0 ? baseY : cy - chainStep) + ry;
+            const nextTop = cy - waferH - ry * 0.9;
             const isNewest = isTarget && ci === items.length - 1;
             const wafer = isoPrism(
               cx,
               cy,
               rx * 0.9,
               ry * 0.9,
-              16,
+              waferH,
               isNewest
                 ? { top: "#e4f4f4", left: "#c6e5e5", right: "#a2d1d1", stroke: "#1d6468", text: "#14494c" }
                 : { top: "#ffffff", left: "#f3f4f6", right: "#e3e6ed", stroke: "#8f98a6", text: "#17191e" },
-              { label: k, className: isNewest ? "viz-iso-drop" : null },
+              { label: k, className: isNewest ? "viz-iso-drop viz-hash-wafer" : "viz-hash-wafer" },
             );
+            wafer.dataset.waferY = cy.toFixed(1);
             wafer.style.cursor = "pointer";
             wafer.addEventListener("click", () => deleteHashKey(i, k));
-            g.append(
-              svgEl("line", {
-                x1: cx,
-                y1: prevBottom + 1,
-                x2: cx,
-                y2: nextTop - 1,
-                stroke: "#8fa7c2",
-                "stroke-width": 1.6,
-                "stroke-dasharray": "3 2",
-              }),
-              wafer,
-            );
+            if (nextTop > prevBottom + 1) {
+              g.append(
+                svgEl("line", {
+                  x1: cx,
+                  y1: prevBottom + 1,
+                  x2: cx,
+                  y2: nextTop - 1,
+                  stroke: "#8fa7c2",
+                  "stroke-width": 1.5,
+                  "stroke-dasharray": "3 2",
+                }),
+              );
+            }
+            g.append(wafer);
           });
         } else {
           const val = local.slots[i];
@@ -3032,7 +3416,12 @@ export function createHashingPlate() {
       () => local.mode,
       (id) => {
         stop();
-        local.mode = id;
+        if (id === "chaining" || id === "probing") {
+          if (id !== local.hashMode) migrateHashMode(id);
+          else local.mode = id;
+        } else {
+          local.mode = id;
+        }
         syncControls();
         render();
       },
@@ -3055,13 +3444,13 @@ export function createHashingPlate() {
         type: "button",
         class: "viz-btn",
         text: "Rehash",
-        onClick: () => rehash(local.cap < 12 ? local.cap + 4 : 8),
+        onClick: () => rehash(local.cap < 12 ? 12 : local.cap < 16 ? 16 : 8),
       }),
     ]);
 
     const lruControls = htmlEl("div", { class: "viz-toolbar-group viz-toolbar-right" }, [
       ...LRU_KEYS.map((k) =>
-        htmlEl("button", { type: "button", class: "viz-btn", text: k, onClick: () => accessLru(k) }),
+        htmlEl("button", { type: "button", class: "viz-btn", text: k, onClick: () => accessLru(k, true) }),
       ),
       htmlEl("button", {
         type: "button",

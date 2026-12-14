@@ -143,6 +143,7 @@ export function initVisualizers({ openInPlayground }) {
     }
     if (e.code === "Space" && activePlate && activePlate.togglePlay) {
       e.preventDefault();
+      if (tag === "BUTTON") e.target.blur();
       activePlate.togglePlay();
       return;
     }

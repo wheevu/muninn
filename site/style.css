@@ -1967,6 +1967,63 @@ footer p {
   font-weight: 600;
 }
 
+/* Zero-rebuild hover spotlight & match highlights */
+
+.viz-ribbon-group,
+.viz-label-tag {
+  transition: opacity 150ms ease-out;
+}
+
+.viz-svg.has-focus .viz-ribbon-group:not(.is-focused) {
+  opacity: 0.22;
+}
+
+.viz-svg.has-focus .viz-label-tag:not(.is-focused) {
+  opacity: 0.28;
+}
+
+.viz-curve-card.is-hovered {
+  border-color: var(--blue);
+  background: var(--paper);
+}
+
+.viz-tree-node.is-key-match {
+  opacity: 1 !important;
+}
+
+.viz-tree-node.is-key-match .viz-node-body {
+  stroke: #9a6714 !important;
+  stroke-width: 2.4 !important;
+  fill: #fdf6e7 !important;
+}
+
+.viz-tree-node.is-key-match .viz-node-rim {
+  fill: #ecd8b0 !important;
+  stroke: #9a6714 !important;
+}
+
+.viz-svg.is-sculpting {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.viz-svg.is-painting {
+  touch-action: none;
+}
+
+.viz-memo-chip {
+  cursor: pointer;
+}
+
+.viz-memo-arc {
+  transition: stroke-opacity 150ms ease-out, stroke-width 150ms ease-out;
+}
+
+.viz-memo-arc.is-key-match {
+  stroke-opacity: 0.92 !important;
+  stroke-width: 2.2 !important;
+}
+
 .viz-node-arg {
   font-family: var(--mono);
   font-size: 11px;
