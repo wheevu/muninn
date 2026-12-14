@@ -208,24 +208,34 @@
 
     <section id="visualizer-studio" class="viz-studio" aria-label="Muninn Visualizers" hidden>
       <div class="viz-header">
-        <div class="viz-header-copy">
-          <h1 class="viz-title" id="viz-title">Big O Complexity</h1>
-          <p class="viz-subtitle" id="viz-subtitle">
-            Measured VM instructions executed on muninn.wasm across sweeping input sizes.
-          </p>
+        <div class="viz-header-row">
+          <h1 class="viz-title" id="viz-title">Big O</h1>
+          <span class="viz-engine-badge" id="viz-badge">muninn.wasm</span>
         </div>
         <nav class="viz-tabs" role="tablist" aria-label="Visualizer plates">
           <button type="button" class="viz-tab" role="tab" data-plate="big-o" aria-selected="true">
             <span class="viz-tab-num">01</span> Big O
           </button>
+          <button type="button" class="viz-tab" role="tab" data-plate="sorting" aria-selected="false">
+            <span class="viz-tab-num">02</span> Sorting
+          </button>
+          <button type="button" class="viz-tab" role="tab" data-plate="graphs" aria-selected="false">
+            <span class="viz-tab-num">03</span> Graphs
+          </button>
+          <button type="button" class="viz-tab" role="tab" data-plate="trees" aria-selected="false">
+            <span class="viz-tab-num">04</span> Trees &amp; Heaps
+          </button>
+          <button type="button" class="viz-tab" role="tab" data-plate="hashing" aria-selected="false">
+            <span class="viz-tab-num">05</span> Hash &amp; LRU
+          </button>
           <button type="button" class="viz-tab" role="tab" data-plate="recursion" aria-selected="false">
-            <span class="viz-tab-num">02</span> Recursion
+            <span class="viz-tab-num">06</span> Recursion
           </button>
           <button type="button" class="viz-tab" role="tab" data-plate="euclid" aria-selected="false">
-            <span class="viz-tab-num">03</span> Euclid
+            <span class="viz-tab-num">07</span> Euclid &amp; Search
           </button>
           <button type="button" class="viz-tab" role="tab" data-plate="machine" aria-selected="false">
-            <span class="viz-tab-num">04</span> Stack &amp; Tensors
+            <span class="viz-tab-num">08</span> VM &amp; Tensors
           </button>
         </nav>
       </div>

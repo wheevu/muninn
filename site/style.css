@@ -1192,8 +1192,11 @@ footer p {
 
 /* Visualizers Studio */
 
+[hidden],
 .viz-studio[hidden],
 .viz-drawer-body[hidden],
+.viz-toolbar-group[hidden],
+.viz-subbar[hidden],
 #playground-view[hidden] {
   display: none !important;
 }
@@ -1207,32 +1210,57 @@ footer p {
 .viz-header {
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
-  margin-bottom: 1.1rem;
+  gap: 0.7rem;
+  margin-bottom: 1rem;
+}
+
+.viz-header-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
 }
 
 .viz-title {
   margin: 0;
-  font-size: clamp(1.7rem, 2.7vw, 2.25rem);
+  font-size: clamp(1.65rem, 2.6vw, 2.15rem);
   font-weight: 600;
   letter-spacing: -0.032em;
   line-height: 1.15;
   color: var(--ink);
 }
 
-.viz-subtitle {
-  margin: 0.35rem 0 0;
-  max-width: 44rem;
-  font-size: 0.92rem;
+.viz-engine-badge {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.03em;
   color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 0.18rem 0.58rem;
+  white-space: nowrap;
+}
+
+.viz-engine-badge.is-wasm {
+  color: var(--blue-deep);
+  background: var(--blue-wash);
+  border-color: var(--blue-border);
 }
 
 .viz-tabs {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.15rem;
   border-bottom: 1px solid var(--rule);
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.viz-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .viz-tab {
@@ -1242,9 +1270,9 @@ footer p {
   background: transparent;
   color: var(--muted);
   font-family: var(--sans);
-  font-size: 0.86rem;
+  font-size: 0.82rem;
   font-weight: 500;
-  padding: 0.5rem 0.9rem 0.65rem;
+  padding: 0.45rem 0.68rem 0.6rem;
   cursor: pointer;
   white-space: nowrap;
   transition: color 140ms ease-out;
@@ -1519,8 +1547,8 @@ footer p {
 
 .viz-curve-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 0.55rem;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.5rem;
 }
 
 .viz-curve-card {
@@ -1915,6 +1943,52 @@ footer p {
   font-family: var(--mono);
   font-size: 10.5px;
   font-weight: 600;
+}
+
+.viz-iso-bar-num {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dual-lane Sorting Race */
+
+.viz-race-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.viz-race-lane {
+  background: var(--paper);
+  border: 1px solid var(--rule-soft);
+  border-radius: 6px;
+  padding: 0.6rem 0.7rem 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.viz-race-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-family: var(--mono);
+}
+
+.viz-race-name {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.viz-race-meta {
+  font-size: 0.7rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .viz-eq-rail {
@@ -2386,7 +2460,11 @@ button.viz-mat-cell:hover {
 
 @media (max-width: 1080px) {
   .viz-curve-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .viz-race-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .viz-split-stage {
@@ -2426,10 +2504,13 @@ button.viz-mat-cell:hover {
     font-size: 1.32rem;
   }
 
-  .viz-subtitle {
-    margin-top: 0.2rem;
-    font-size: 0.79rem;
-    line-height: 1.45;
+  .viz-engine-badge {
+    font-size: 0.62rem;
+    padding: 0.14rem 0.45rem;
+  }
+
+  .viz-race-lane {
+    padding: 0.45rem;
   }
 
   .viz-tabs {
