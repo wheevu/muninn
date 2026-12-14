@@ -70,3 +70,20 @@ test("visualizers: all four plates execute real muninn.wasm programs cleanly", a
 
   expect(errors).toEqual([]);
 });
+
+test("mobile 390px: zero horizontal overflow in playground and visualizers", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await page.getByRole("tab", { name: "Visualizers" }).click();
+  await expect(page.locator(".viz-curve-card")).toHaveCount(6, { timeout: 15000 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  for (const name of [/02\s+Recursion/, /03\s+Euclid/, /04\s+Stack/]) {
+    await page.getByRole("tab", { name }).click();
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+});

@@ -187,6 +187,7 @@ const BIG_O_CURVES = [
 function createBigOPlate(ctx) {
   const local = {
     scale: "log",
+    viewMode: "iso", // "iso" | "2d"
     maxN: 20,
     scrubN: 18,
     activeIds: new Set(BIG_O_CURVES.filter((c) => c.defaultOn).map((c) => c.id)),
@@ -298,7 +299,7 @@ function createBigOPlate(ctx) {
   function startSweepAnim() {
     stopAnim();
     local.sweepProgress = 0;
-    const duration = 900;
+    const duration = 1550;
     const t0 = performance.now();
     const tick = (now) => {
       const raw = Math.min(1, (now - t0) / duration);
@@ -337,7 +338,361 @@ function createBigOPlate(ctx) {
     return { logMin: 0, logMax: 1, maxVal: Math.max(niceMax, 100), rawMax: maxVal };
   }
 
+  function drawIsoChart() {
+    const svg = refs.svg;
+    if (!svg) return;
+    const W = 920;
+    const H = 398;
+    const bounds = computeYBounds();
+
+    // Orthographic isometric projection:
+    // u in [0, 1] runs left-to-right along input size n.
+    // v in [0, 1] steps back-to-front across the 6 complexity lanes (O(2^n) rear -> O(1) front).
+    // z in [0, 1] rises vertically for measured VM instructions.
+    const ox = 250;
+    const oy = 192;
+    const ux = 520;
+    const uy = 68;
+    const vx = -170;
+    const vy = 96;
+    const zh = 168;
+
+    const proj = (u, v, z) => ({
+      x: ox + u * ux + v * vx,
+      y: oy + u * uy + v * vy - z * zh,
+    });
+
+    const zOf = (steps) => {
+      const clamped = Math.max(1, steps);
+      if (local.scale === "log") {
+        const lg = Math.log10(clamped);
+        return Math.max(0, Math.min(1, (lg - bounds.logMin) / Math.max(0.5, bounds.logMax - bounds.logMin)));
+      }
+      return Math.max(0, Math.min(1, clamped / bounds.maxVal));
+    };
+
+    // Draw rear-to-front: O(2^n) at v=0 (back) down to O(1) at v=1 (front) so tall curves never occlude short ones.
+    const orderedCurves = BIG_O_CURVES.slice().reverse();
+    const laneCount = orderedCurves.length;
+    const laneV = (idx) => (laneCount <= 1 ? 0.5 : idx / (laneCount - 1));
+
+    const gFloor = svgEl("g");
+    const f00 = proj(0, 0, 0);
+    const f10 = proj(1, 0, 0);
+    const f11 = proj(1, 1, 0);
+    const f01 = proj(0, 1, 0);
+
+    // Isometric floor deck + subtle 3D plinth lip
+    gFloor.append(
+      svgEl("polygon", {
+        points: `${f00.x},${f00.y} ${f10.x},${f10.y} ${f11.x},${f11.y} ${f01.x},${f01.y}`,
+        fill: "#f7f7f5",
+        stroke: "#dce0e6",
+        "stroke-width": 1.1,
+      }),
+      svgEl("polygon", {
+        points: `${f01.x},${f01.y} ${f11.x},${f11.y} ${f11.x},${f11.y + 8} ${f01.x},${f01.y + 8}`,
+        fill: "#eaecef",
+        stroke: "#d2d7df",
+        "stroke-width": 0.9,
+      }),
+      svgEl("polygon", {
+        points: `${f11.x},${f11.y} ${f10.x},${f10.y} ${f10.x},${f10.y + 8} ${f11.x},${f11.y + 8}`,
+        fill: "#e0e4ea",
+        stroke: "#cdd3dc",
+        "stroke-width": 0.9,
+      }),
+    );
+
+    // Subtle back wall elevation lines (along v=0)
+    const backWallTop0 = proj(0, 0, 1);
+    const backWallTop1 = proj(1, 0, 1);
+    gFloor.append(
+      svgEl("polygon", {
+        points: `${f00.x},${f00.y} ${f10.x},${f10.y} ${backWallTop1.x},${backWallTop1.y} ${backWallTop0.x},${backWallTop0.y}`,
+        fill: "rgba(255, 255, 255, 0.58)",
+        stroke: "#e5e8ee",
+        "stroke-width": 1,
+      }),
+    );
+
+    if (local.scale === "log") {
+      for (let exp = bounds.logMin; exp <= bounds.logMax; exp += 1) {
+        const val = Math.pow(10, exp);
+        const z = zOf(val);
+        const a = proj(0, 0, z);
+        const b = proj(1, 0, z);
+        gFloor.append(
+          svgEl("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "viz-grid-line" }),
+          svgEl("text", { x: a.x - 10, y: a.y + 4, class: "viz-axis-label", "text-anchor": "end" }, [
+            fmtCompact(val),
+          ]),
+        );
+      }
+    } else {
+      for (let i = 0; i <= 4; i += 1) {
+        const val = (bounds.maxVal / 4) * i;
+        const z = i / 4;
+        const a = proj(0, 0, z);
+        const b = proj(1, 0, z);
+        gFloor.append(
+          svgEl("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "viz-grid-line" }),
+          svgEl("text", { x: a.x - 10, y: a.y + 4, class: "viz-axis-label", "text-anchor": "end" }, [
+            fmtCompact(val),
+          ]),
+        );
+      }
+    }
+
+    // Fuel ceiling line on back wall if visible
+    if (bounds.maxVal >= FUEL_CAP * 0.75) {
+      const zFuel = zOf(FUEL_CAP);
+      const fa = proj(0, 0, zFuel);
+      const fb = proj(1, 0, zFuel);
+      gFloor.append(
+        svgEl("line", { x1: fa.x, y1: fa.y, x2: fb.x, y2: fb.y, class: "viz-fuel-line" }),
+        svgEl("text", { x: fb.x + 8, y: fb.y + 4, class: "viz-fuel-label" }, ["FUEL 2M"]),
+      );
+    }
+
+    // Floor n-grid ticks along front edge (v=1)
+    const stepX = local.maxN > 20 ? 5 : 4;
+    for (let n = 1; n <= local.maxN; n += 1) {
+      if (n === 1 || n === local.maxN || n % stepX === 0) {
+        const u = (n - 1) / Math.max(1, local.maxN - 1);
+        const p0 = proj(u, 0, 0);
+        const p1 = proj(u, 1, 0);
+        gFloor.append(
+          svgEl("line", { x1: p0.x, y1: p0.y, x2: p1.x, y2: p1.y, stroke: "#e7eaef", "stroke-width": 1 }),
+          svgEl("text", { x: p1.x, y: p1.y + 22, class: "viz-axis-label", "text-anchor": "middle" }, [String(n)]),
+        );
+      }
+    }
+
+    // Lane rails on floor
+    orderedCurves.forEach((_, idx) => {
+      const v = laneV(idx);
+      const a = proj(0, v, 0);
+      const b = proj(1, v, 0);
+      gFloor.append(
+        svgEl("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: "#eaedf2", "stroke-width": 0.9 }),
+      );
+    });
+
+    // Axis titles (keeps test selector parity)
+    gFloor.append(
+      svgEl("text", { x: 380, y: H - 6, class: "viz-axis-title", "text-anchor": "middle" }, ["Input size (n)"]),
+      svgEl(
+        "text",
+        { x: 18, y: 155, class: "viz-axis-title", "text-anchor": "middle", transform: "rotate(-90 18 155)" },
+        [local.scale === "log" ? "VM instructions (log₁₀)" : "VM instructions"],
+      ),
+    );
+
+    const sweepMaxN = 1 + local.sweepProgress * (local.maxN - 1);
+    const scrubU = (local.scrubN - 1) / Math.max(1, local.maxN - 1);
+
+    const gRibbons = svgEl("g");
+    const ribbonThick = 0.022;
+
+    orderedCurves.forEach((c, idx) => {
+      if (!local.activeIds.has(c.id)) return;
+      const pts = (local.data.get(c.id) || []).filter((p) => typeof p.steps === "number");
+      if (pts.length === 0) return;
+
+      const v = laneV(idx);
+      const topFront = [];
+      const topBack = [];
+      const baseFront = [];
+
+      for (const p of pts) {
+        if (p.n <= sweepMaxN) {
+          const u = (p.n - 1) / Math.max(1, local.maxN - 1);
+          const z = zOf(p.steps);
+          topFront.push({ ...proj(u, v, z), raw: p });
+          topBack.push(proj(u, Math.max(0, v - ribbonThick), z));
+          baseFront.push(proj(u, v, 0));
+        } else {
+          const prev = topFront[topFront.length - 1];
+          if (prev && prev.raw) {
+            const frac = Math.max(0, Math.min(1, (sweepMaxN - prev.raw.n) / (p.n - prev.raw.n)));
+            const u = (sweepMaxN - 1) / Math.max(1, local.maxN - 1);
+            const zPrev = zOf(prev.raw.steps);
+            const z = zPrev + (zOf(p.steps) - zPrev) * frac;
+            topFront.push({ ...proj(u, v, z), raw: null });
+            topBack.push(proj(u, Math.max(0, v - ribbonThick), z));
+            baseFront.push(proj(u, v, 0));
+          }
+          break;
+        }
+      }
+
+      if (topFront.length < 2) return;
+      const isSelected = c.id === local.selectedId;
+
+      // Vertical translucent ribbon curtain wall
+      const wallPts = [
+        ...topFront.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`),
+        ...baseFront
+          .slice()
+          .reverse()
+          .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`),
+      ].join(" ");
+      gRibbons.append(
+        svgEl("polygon", {
+          points: wallPts,
+          fill: c.color,
+          "fill-opacity": isSelected ? 0.2 : 0.11,
+          stroke: "none",
+        }),
+      );
+
+      // Subtle 3D extruded top bevel rim
+      const bevelPts = [
+        ...topBack.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`),
+        ...topFront
+          .slice()
+          .reverse()
+          .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`),
+      ].join(" ");
+      gRibbons.append(
+        svgEl("polygon", {
+          points: bevelPts,
+          fill: c.color,
+          "fill-opacity": isSelected ? 0.42 : 0.26,
+        }),
+      );
+
+      // Front ridge line
+      const ridgeD = topFront
+        .map((p, k) => `${k === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+        .join(" ");
+      gRibbons.append(
+        svgEl("path", {
+          d: ridgeD,
+          fill: "none",
+          stroke: c.color,
+          "stroke-width": isSelected ? 2.4 : 1.75,
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        }),
+      );
+
+      // Right-end label anchored cleanly at each lane's terminal crest
+      const endPt = topFront[topFront.length - 1];
+      if (local.sweepProgress >= 0.98) {
+        gRibbons.append(
+          svgEl(
+            "text",
+            {
+              x: endPt.x + 10,
+              y: endPt.y + 4,
+              fill: c.color,
+              class: "viz-curve-tag",
+            },
+            [c.label],
+          ),
+        );
+      }
+
+      // Scrubbed node dot on each active ribbon
+      if (local.sweepProgress >= 1) {
+        const pt = pts.find((p) => p.n === local.scrubN);
+        if (pt) {
+          const pos = proj(scrubU, v, zOf(pt.steps));
+          const floorPos = proj(scrubU, v, 0);
+          gRibbons.append(
+            svgEl("line", {
+              x1: floorPos.x,
+              y1: floorPos.y,
+              x2: pos.x,
+              y2: pos.y,
+              stroke: c.color,
+              "stroke-opacity": 0.42,
+              "stroke-width": 1,
+              "stroke-dasharray": "2 2",
+            }),
+            svgEl("circle", {
+              cx: pos.x,
+              cy: pos.y,
+              r: isSelected ? 5.2 : 4,
+              fill: "#ffffff",
+              stroke: c.color,
+              "stroke-width": 2.3,
+            }),
+          );
+          if (pt.fuelTrapped) {
+            gRibbons.append(
+              svgEl("path", {
+                d: `M${pos.x},${pos.y - 7} L${pos.x + 7},${pos.y} L${pos.x},${pos.y + 7} L${pos.x - 7},${pos.y} Z`,
+                fill: "#9e3434",
+                stroke: "#ffffff",
+                "stroke-width": 1.4,
+              }),
+            );
+          }
+        }
+      }
+    });
+
+    // Translucent isometric scrub slice plane at n
+    const gOverlay = svgEl("g");
+    const activeU = local.sweepProgress < 1 ? (sweepMaxN - 1) / Math.max(1, local.maxN - 1) : scrubU;
+    const s0 = proj(activeU, 0, 0);
+    const s1 = proj(activeU, 1, 0);
+    gOverlay.append(
+      svgEl("line", {
+        x1: s0.x,
+        y1: s0.y,
+        x2: s1.x,
+        y2: s1.y,
+        stroke: "rgba(23, 25, 30, 0.35)",
+        "stroke-width": 1.3,
+        "stroke-dasharray": "4 3",
+      }),
+    );
+    if (local.sweepProgress >= 1) {
+      gOverlay.append(
+        svgEl("rect", {
+          x: s1.x - 22,
+          y: s1.y + 10,
+          width: 44,
+          height: 18,
+          rx: 4,
+          fill: "#17191e",
+        }),
+        svgEl(
+          "text",
+          { x: s1.x, y: s1.y + 22.5, fill: "#ffffff", class: "viz-crosshair-badge", "text-anchor": "middle" },
+          [`n=${local.scrubN}`],
+        ),
+      );
+    }
+
+    const hit = svgEl("rect", { x: 40, y: 16, width: W - 80, height: H - 32, fill: "transparent", class: "viz-hit" });
+    const scrubFromClientX = (clientX) => {
+      if (local.sweepProgress < 1) return;
+      const rect = svg.getBoundingClientRect();
+      const svgX = ((clientX - rect.left) / rect.width) * W;
+      const ratio = (svgX - (ox + vx * 0.5)) / ux;
+      const n = Math.max(1, Math.min(local.maxN, Math.round(1 + ratio * (local.maxN - 1))));
+      if (n !== local.scrubN) {
+        local.scrubN = n;
+        drawChart();
+        renderReadout();
+      }
+    };
+    hit.addEventListener("pointermove", (e) => scrubFromClientX(e.clientX));
+    hit.addEventListener("pointerdown", (e) => scrubFromClientX(e.clientX));
+
+    svg.replaceChildren(gFloor, gOverlay, gRibbons, hit);
+  }
+
   function drawChart() {
+    if (local.viewMode === "iso") {
+      drawIsoChart();
+      return;
+    }
     const svg = refs.svg;
     if (!svg) return;
     const W = 920;
@@ -831,7 +1186,34 @@ function createBigOPlate(ctx) {
       },
     });
 
+    const viewIso = htmlEl("button", {
+      type: "button",
+      class: `viz-seg-btn${local.viewMode === "iso" ? " is-active" : ""}`,
+      text: "3D Iso",
+      onClick: () => {
+        local.viewMode = "iso";
+        viewIso.classList.add("is-active");
+        view2d.classList.remove("is-active");
+        drawChart();
+      },
+    });
+    const view2d = htmlEl("button", {
+      type: "button",
+      class: `viz-seg-btn${local.viewMode === "2d" ? " is-active" : ""}`,
+      text: "2D Plot",
+      onClick: () => {
+        local.viewMode = "2d";
+        view2d.classList.add("is-active");
+        viewIso.classList.remove("is-active");
+        drawChart();
+      },
+    });
+
     const toolbar = htmlEl("div", { class: "viz-toolbar" }, [
+      htmlEl("div", { class: "viz-toolbar-group" }, [
+        htmlEl("span", { class: "viz-toolbar-label", text: "View" }),
+        htmlEl("div", { class: "viz-seg" }, [viewIso, view2d]),
+      ]),
       htmlEl("div", { class: "viz-toolbar-group" }, [
         htmlEl("span", { class: "viz-toolbar-label", text: "Y-Axis" }),
         htmlEl("div", { class: "viz-seg" }, [scaleLog, scaleLin]),
@@ -1040,7 +1422,7 @@ function layoutCallTree(nodes, width, height) {
 
   for (const r of roots) walk(r.id);
 
-  const padX = 44;
+  const padX = 58;
   const padY = 44;
   const spanX = Math.max(1, leafX - 1);
   const spanY = Math.max(1, maxDepth);
@@ -1101,7 +1483,7 @@ function createRecursionPlate(ctx) {
       syncControls();
       return;
     }
-    const baseMs = Math.round(440 / local.speed);
+    const baseMs = Math.round(740 / local.speed);
     local.timerId = setTimeout(() => {
       local.cursor += 1;
       renderStep(true);
@@ -1147,7 +1529,7 @@ function createRecursionPlate(ctx) {
     }
     refs.pulseLayer.replaceChildren(group);
 
-    const dur = Math.min(340, Math.round(320 / local.speed));
+    const dur = Math.min(580, Math.round(540 / local.speed));
     const t0 = performance.now();
     const tick = (now) => {
       const raw = Math.min(1, (now - t0) / dur);
@@ -1173,10 +1555,39 @@ function createRecursionPlate(ctx) {
     const dense = nodes.length > 26;
     const nodeR = dense ? 14 : 18;
 
+    const gStrata = svgEl("g");
     const gEdges = svgEl("g");
     const gNodes = svgEl("g");
     const pulseLayer = svgEl("g");
     refs.pulseLayer = pulseLayer;
+
+    // Subtle isometric elevation strata for each call-stack depth
+    const depthYs = new Map();
+    for (const node of nodes) {
+      const p = local.coords.get(node.id);
+      if (p && !depthYs.has(node.depth)) depthYs.set(node.depth, p.y);
+    }
+    for (const [depth, dy] of [...depthYs.entries()].sort((a, b) => a[0] - b[0])) {
+      const isCurDepth = ev && ev.stack.length - 1 === depth;
+      gStrata.append(
+        svgEl("polygon", {
+          points: `46,${dy - 4} 776,${dy - 4} 758,${dy + 12} 28,${dy + 12}`,
+          fill: isCurDepth ? "rgba(53, 86, 130, 0.055)" : "rgba(23, 25, 30, 0.018)",
+          stroke: isCurDepth ? "rgba(53, 86, 130, 0.24)" : "#eceef2",
+          "stroke-width": isCurDepth ? 1 : 0.8,
+        }),
+        svgEl(
+          "text",
+          {
+            x: 16,
+            y: dy + 4,
+            class: "viz-axis-label",
+            fill: isCurDepth ? "#355682" : "#98a0ac",
+          },
+          [`D${depth + 1}`],
+        ),
+      );
+    }
 
     // Edges
     for (const node of nodes) {
@@ -1261,7 +1672,17 @@ function createRecursionPlate(ctx) {
         }
       }
 
+      // Subtle 3D coin underside thickness + soft drop shadow
       g.append(
+        svgEl("ellipse", {
+          cx: 0,
+          cy: nodeR * 0.22 + 4.5,
+          rx: nodeR * 0.96,
+          ry: nodeR * 0.88,
+          fill: entered ? (isRepeat ? "#e8c4c4" : isActive ? "#bfd0e5" : "#dce1e8") : "#f0f2f5",
+          stroke: entered ? stroke : "#e2e5eb",
+          "stroke-width": 0.9,
+        }),
         svgEl("circle", {
           r: nodeR,
           fill,
@@ -1317,7 +1738,7 @@ function createRecursionPlate(ctx) {
       gNodes.append(g);
     }
 
-    refs.svg.replaceChildren(gEdges, gNodes, pulseLayer);
+    refs.svg.replaceChildren(gStrata, gEdges, gNodes, pulseLayer);
 
     // Animate edge particle for live call/return transition
     if (animatePulse && ev && ev.parentId !== null) {
@@ -1689,6 +2110,7 @@ function createEuclidPlate(ctx) {
   const local = {
     a: 1071,
     b: 462,
+    viewMode: "iso", // "iso" | "2d"
     phases: [],
     totalSteps: 0,
     gcd: 0,
@@ -1720,7 +2142,7 @@ function createEuclidPlate(ctx) {
       local.shownSquares += 1;
       renderTiling();
       scheduleNext();
-    }, 360);
+    }, 600);
   }
 
   function syncControls() {
@@ -1747,106 +2169,279 @@ function createEuclidPlate(ctx) {
     const isComplete = local.shownSquares >= squares.length;
 
     const palette = [
-      { fill: "#eef3f9", stroke: "#355682", text: "#254063" },
-      { fill: "#f4f4f2", stroke: "#666e7b", text: "#363c46" },
-      { fill: "#eef6f6", stroke: "#1d6468", text: "#154b4e" },
-      { fill: "#faf4e8", stroke: "#9a6714", text: "#6e490d" },
+      { fill: "#eef3f9", left: "#dfe9f5", right: "#c7d8ec", stroke: "#355682", text: "#254063" },
+      { fill: "#f6f6f4", left: "#ecece8", right: "#dcdcd6", stroke: "#666e7b", text: "#363c46" },
+      { fill: "#ebf6f6", left: "#d7ecec", right: "#bcdada", stroke: "#1d6468", text: "#154b4e" },
+      { fill: "#fbf4e6", left: "#f4e6cc", right: "#e6d0a8", stroke: "#9a6714", text: "#6e490d" },
     ];
 
     const g = svgEl("g");
 
-    // Outer bounding frame
-    g.append(
-      svgEl("rect", {
-        x: outer.x,
-        y: outer.y,
-        width: outer.w,
-        height: outer.h,
-        fill: "#fcfcfb",
-        stroke: "#cdd2da",
-        "stroke-width": 1.5,
-      }),
-      svgEl("text", { x: outer.x + outer.w / 2, y: outer.y - 10, class: "viz-dim-label", "text-anchor": "middle" }, [
-        String(Math.max(local.a, local.b)),
-      ]),
-      svgEl(
-        "text",
-        {
-          x: outer.x - 12,
-          y: outer.y + outer.h / 2 + 4,
-          class: "viz-dim-label",
-          "text-anchor": "end",
-        },
-        [String(Math.min(local.a, local.b))],
-      ),
-    );
+    if (local.viewMode === "iso") {
+      // Project outer rectangle (outer.w x outer.h) onto a centered orthographic isometric tray.
+      const maxLog = Math.max(1, Math.log2(Math.max(local.a, local.b) + 1));
+      const isoW = 410;
+      const isoH = Math.max(175, Math.min(290, isoW * (outer.h / Math.max(1, outer.w))));
+      const cx = 440;
+      const cy = 205;
+      const cos30 = 0.866;
+      const sin30 = 0.45;
+      const normX = (px) => ((px - outer.x) / Math.max(1, outer.w) - 0.5) * isoW;
+      const normY = (py) => ((py - outer.y) / Math.max(1, outer.h) - 0.5) * isoH;
+      const proj = (px, py, z = 0) => {
+        const u = normX(px);
+        const v = normY(py);
+        return {
+          x: cx + (u - v) * cos30,
+          y: cy + (u + v) * sin30 - z,
+        };
+      };
 
-    // Drawn tiling squares
-    for (let i = 0; i < local.shownSquares; i += 1) {
-      const sq = squares[i];
-      const isNewest = i === local.shownSquares - 1;
-      const style = sq.isFinal && isComplete
-        ? { fill: "#e4f2f2", stroke: "#1d6468", text: "#14494c" }
-        : palette[sq.phaseIndex % palette.length];
+      // Isometric recessed tray plinth
+      const t00 = proj(outer.x, outer.y, 0);
+      const t10 = proj(outer.x + outer.w, outer.y, 0);
+      const t11 = proj(outer.x + outer.w, outer.y + outer.h, 0);
+      const t01 = proj(outer.x, outer.y + outer.h, 0);
+      const trayDepth = 10;
 
-      const sqGroup = svgEl("g", {
-        class: isNewest ? "viz-tile-pop" : "viz-tile",
-      });
-      const sqW = sq.w ?? sq.size;
-      const sqH = sq.h ?? sq.size;
-      sqGroup.append(
-        svgEl("rect", {
-          x: sq.x + 0.75,
-          y: sq.y + 0.75,
-          width: Math.max(1, sqW - 1.5),
-          height: Math.max(1, sqH - 1.5),
-          fill: style.fill,
-          stroke: isNewest ? "#17191e" : style.stroke,
-          "stroke-width": isNewest ? 2 : 1.25,
-          rx: 2,
+      g.append(
+        svgEl("polygon", {
+          points: `${t00.x},${t00.y} ${t10.x},${t10.y} ${t11.x},${t11.y} ${t01.x},${t01.y}`,
+          fill: "#f8f8f6",
+          stroke: "#cfd5de",
+          "stroke-width": 1.3,
         }),
+        svgEl("polygon", {
+          points: `${t01.x},${t01.y} ${t11.x},${t11.y} ${t11.x},${t11.y + trayDepth} ${t01.x},${t01.y + trayDepth}`,
+          fill: "#ebedf1",
+          stroke: "#c9cfd9",
+          "stroke-width": 1,
+        }),
+        svgEl("polygon", {
+          points: `${t11.x},${t11.y} ${t10.x},${t10.y} ${t10.x},${t10.y + trayDepth} ${t11.x},${t11.y + trayDepth}`,
+          fill: "#dfe3ea",
+          stroke: "#c2c9d4",
+          "stroke-width": 1,
+        }),
+        svgEl(
+          "text",
+          {
+            x: (t00.x + t10.x) / 2 + 10,
+            y: (t00.y + t10.y) / 2 - 12,
+            class: "viz-dim-label",
+            "text-anchor": "middle",
+          },
+          [String(Math.max(local.a, local.b))],
+        ),
+        svgEl(
+          "text",
+          {
+            x: (t00.x + t01.x) / 2 - 18,
+            y: (t00.y + t01.y) / 2 - 6,
+            class: "viz-dim-label",
+            "text-anchor": "end",
+          },
+          [String(Math.min(local.a, local.b))],
+        ),
       );
-      if (Math.min(sqW, sqH) >= 34 || (sq.count > 1 && sqW >= 64 && sqH >= 20)) {
-        const textLabel =
-          sq.count > 1
-            ? `${sq.count} x ${sq.sideVal}`
-            : Math.min(sqW, sqH) >= 82
-              ? `${sq.sideVal}x${sq.sideVal}`
-              : String(sq.sideVal);
-        sqGroup.append(
-          svgEl(
-            "text",
-            {
-              x: sq.x + sqW / 2,
-              y: sq.y + sqH / 2 + 4,
-              "text-anchor": "middle",
-              fill: style.text,
-              class: Math.min(sqW, sqH) >= 68 ? "viz-tile-label" : "viz-tile-label-sm",
-            },
-            [textLabel],
-          ),
-        );
-      }
-      g.append(sqGroup);
-    }
 
-    // Highlight next remaining strip if not finished
-    if (!isComplete) {
-      const nextSq = squares[local.shownSquares];
-      const remPhase = phaseRects[nextSq.phaseIndex];
-      if (remPhase) {
-        g.append(
-          svgEl("rect", {
-            x: remPhase.x,
-            y: remPhase.y,
-            width: remPhase.w,
-            height: remPhase.h,
-            fill: "none",
-            stroke: "#355682",
-            "stroke-width": 1.6,
-            "stroke-dasharray": "5 4",
+      // Sort drawn tiles back-to-front by (x + y) so closer isometric blocks cleanly occlude rear ones
+      const visibleTiles = squares
+        .slice(0, local.shownSquares)
+        .map((sq, origIdx) => ({ sq, origIdx }))
+        .sort((m, n) => m.sq.x + m.sq.y - (n.sq.x + n.sq.y));
+
+      for (const { sq, origIdx } of visibleTiles) {
+        const isNewest = origIdx === local.shownSquares - 1;
+        const style =
+          sq.isFinal && isComplete
+            ? { fill: "#e4f2f2", left: "#cee7e7", right: "#b0d5d5", stroke: "#1d6468", text: "#14494c" }
+            : palette[sq.phaseIndex % palette.length];
+        const sqW = sq.w ?? sq.size;
+        const sqH = sq.h ?? sq.size;
+        const inset = Math.min(1.2, sqW * 0.04, sqH * 0.04);
+        const x0 = sq.x + inset;
+        const y0 = sq.y + inset;
+        const x1 = sq.x + sqW - inset;
+        const y1 = sq.y + sqH - inset;
+        const h3d = 10 + (Math.log2(sq.sideVal + 1) / maxLog) * 34;
+
+        const b01 = proj(x0, y1, 0);
+        const b11 = proj(x1, y1, 0);
+        const b10 = proj(x1, y0, 0);
+        const p00 = proj(x0, y0, h3d);
+        const p10 = proj(x1, y0, h3d);
+        const p11 = proj(x1, y1, h3d);
+        const p01 = proj(x0, y1, h3d);
+
+        const sqGroup = svgEl("g", { class: isNewest ? "viz-iso-drop" : "viz-tile" });
+        const strokeCol = isNewest ? "#17191e" : style.stroke;
+        const strokeW = isNewest ? 1.7 : 1.05;
+
+        sqGroup.append(
+          // Left-front face
+          svgEl("polygon", {
+            points: `${p01.x},${p01.y} ${p11.x},${p11.y} ${b11.x},${b11.y} ${b01.x},${b01.y}`,
+            fill: style.left,
+            stroke: strokeCol,
+            "stroke-width": strokeW,
+            "stroke-linejoin": "round",
+          }),
+          // Right-front face
+          svgEl("polygon", {
+            points: `${p11.x},${p11.y} ${p10.x},${p10.y} ${b10.x},${b10.y} ${b11.x},${b11.y}`,
+            fill: style.right,
+            stroke: strokeCol,
+            "stroke-width": strokeW,
+            "stroke-linejoin": "round",
+          }),
+          // Top face
+          svgEl("polygon", {
+            points: `${p00.x},${p00.y} ${p10.x},${p10.y} ${p11.x},${p11.y} ${p01.x},${p01.y}`,
+            fill: style.fill,
+            stroke: strokeCol,
+            "stroke-width": strokeW,
+            "stroke-linejoin": "round",
           }),
         );
+
+        const topCenter = proj((x0 + x1) / 2, (y0 + y1) / 2, h3d);
+        if (Math.min(sqW, sqH) >= 34 || (sq.count > 1 && sqW >= 64)) {
+          const textLabel =
+            sq.count > 1
+              ? `${sq.count}x${sq.sideVal}`
+              : Math.min(sqW, sqH) >= 84
+                ? `${sq.sideVal}x${sq.sideVal}`
+                : String(sq.sideVal);
+          sqGroup.append(
+            svgEl(
+              "text",
+              {
+                x: topCenter.x,
+                y: topCenter.y + 4,
+                "text-anchor": "middle",
+                fill: style.text,
+                class: Math.min(sqW, sqH) >= 72 ? "viz-tile-label" : "viz-tile-label-sm",
+              },
+              [textLabel],
+            ),
+          );
+        }
+        g.append(sqGroup);
+      }
+
+      // Highlight next remaining strip on isometric floor
+      if (!isComplete) {
+        const nextSq = squares[local.shownSquares];
+        const remPhase = phaseRects[nextSq.phaseIndex];
+        if (remPhase) {
+          const r00 = proj(remPhase.x, remPhase.y, 1);
+          const r10 = proj(remPhase.x + remPhase.w, remPhase.y, 1);
+          const r11 = proj(remPhase.x + remPhase.w, remPhase.y + remPhase.h, 1);
+          const r01 = proj(remPhase.x, remPhase.y + remPhase.h, 1);
+          g.append(
+            svgEl("polygon", {
+              points: `${r00.x},${r00.y} ${r10.x},${r10.y} ${r11.x},${r11.y} ${r01.x},${r01.y}`,
+              fill: "rgba(53, 86, 130, 0.08)",
+              stroke: "#355682",
+              "stroke-width": 1.5,
+              "stroke-dasharray": "5 4",
+            }),
+          );
+        }
+      }
+    } else {
+      // Top-down 2D plan view
+      g.append(
+        svgEl("rect", {
+          x: outer.x,
+          y: outer.y,
+          width: outer.w,
+          height: outer.h,
+          fill: "#fcfcfb",
+          stroke: "#cdd2da",
+          "stroke-width": 1.5,
+        }),
+        svgEl("text", { x: outer.x + outer.w / 2, y: outer.y - 10, class: "viz-dim-label", "text-anchor": "middle" }, [
+          String(Math.max(local.a, local.b)),
+        ]),
+        svgEl(
+          "text",
+          {
+            x: outer.x - 12,
+            y: outer.y + outer.h / 2 + 4,
+            class: "viz-dim-label",
+            "text-anchor": "end",
+          },
+          [String(Math.min(local.a, local.b))],
+        ),
+      );
+
+      for (let i = 0; i < local.shownSquares; i += 1) {
+        const sq = squares[i];
+        const isNewest = i === local.shownSquares - 1;
+        const style = sq.isFinal && isComplete
+          ? { fill: "#e4f2f2", stroke: "#1d6468", text: "#14494c" }
+          : palette[sq.phaseIndex % palette.length];
+
+        const sqGroup = svgEl("g", {
+          class: isNewest ? "viz-tile-pop" : "viz-tile",
+        });
+        const sqW = sq.w ?? sq.size;
+        const sqH = sq.h ?? sq.size;
+        sqGroup.append(
+          svgEl("rect", {
+            x: sq.x + 0.75,
+            y: sq.y + 0.75,
+            width: Math.max(1, sqW - 1.5),
+            height: Math.max(1, sqH - 1.5),
+            fill: style.fill,
+            stroke: isNewest ? "#17191e" : style.stroke,
+            "stroke-width": isNewest ? 2 : 1.25,
+            rx: 2,
+          }),
+        );
+        if (Math.min(sqW, sqH) >= 34 || (sq.count > 1 && sqW >= 64 && sqH >= 20)) {
+          const textLabel =
+            sq.count > 1
+              ? `${sq.count} x ${sq.sideVal}`
+              : Math.min(sqW, sqH) >= 82
+                ? `${sq.sideVal}x${sq.sideVal}`
+                : String(sq.sideVal);
+          sqGroup.append(
+            svgEl(
+              "text",
+              {
+                x: sq.x + sqW / 2,
+                y: sq.y + sqH / 2 + 4,
+                "text-anchor": "middle",
+                fill: style.text,
+                class: Math.min(sqW, sqH) >= 68 ? "viz-tile-label" : "viz-tile-label-sm",
+              },
+              [textLabel],
+            ),
+          );
+        }
+        g.append(sqGroup);
+      }
+
+      if (!isComplete) {
+        const nextSq = squares[local.shownSquares];
+        const remPhase = phaseRects[nextSq.phaseIndex];
+        if (remPhase) {
+          g.append(
+            svgEl("rect", {
+              x: remPhase.x,
+              y: remPhase.y,
+              width: remPhase.w,
+              height: remPhase.h,
+              fill: "none",
+              stroke: "#355682",
+              "stroke-width": 1.6,
+              "stroke-dasharray": "5 4",
+            }),
+          );
+        }
       }
     }
 
@@ -2034,8 +2629,34 @@ function createEuclidPlate(ctx) {
     const stats = htmlEl("div", { class: "viz-stat-strip" });
     const phaseRail = htmlEl("div", { class: "viz-eq-rail" });
 
+    const eucIso = htmlEl("button", {
+      type: "button",
+      class: `viz-seg-btn${local.viewMode === "iso" ? " is-active" : ""}`,
+      text: "3D Iso",
+      onClick: () => {
+        local.viewMode = "iso";
+        eucIso.classList.add("is-active");
+        euc2d.classList.remove("is-active");
+        renderTiling();
+      },
+    });
+    const euc2d = htmlEl("button", {
+      type: "button",
+      class: `viz-seg-btn${local.viewMode === "2d" ? " is-active" : ""}`,
+      text: "2D Plan",
+      onClick: () => {
+        local.viewMode = "2d";
+        euc2d.classList.add("is-active");
+        eucIso.classList.remove("is-active");
+        renderTiling();
+      },
+    });
+
     const toolbar = htmlEl("div", { class: "viz-toolbar" }, [
-      htmlEl("div", { class: "viz-toolbar-group" }, [presetBar]),
+      htmlEl("div", { class: "viz-toolbar-group" }, [
+        htmlEl("div", { class: "viz-seg" }, [eucIso, euc2d]),
+        presetBar,
+      ]),
       htmlEl("div", { class: "viz-toolbar-group" }, [
         htmlEl("span", { class: "viz-toolbar-label", text: "a, b" }),
         inputA,
@@ -2225,7 +2846,7 @@ function createMachinePlate(ctx) {
       local.cursor += 1;
       renderStackStep();
       scheduleStack();
-    }, 520);
+    }, 880);
   }
 
   function syncStackControls() {
@@ -2268,35 +2889,161 @@ function createMachinePlate(ctx) {
       if (curRow) curRow.scrollIntoView({ block: "nearest" });
     }
 
-    // 2. Operand LIFO Stack
+    // 2. Operand LIFO Stack rendered as isometric 3D layered wafers
     if (refs.operandChamber) {
       const ops = snap.operands || [];
       const prevLen = prev ? (prev.operands || []).length : 0;
       const consumeN = consumedCountForOp(next);
+
+      const svg = svgEl("svg", {
+        class: "viz-iso-stack-svg",
+        viewBox: "0 0 320 276",
+        role: "img",
+        "aria-label": `LIFO operand stack with ${ops.length} slots`,
+      });
+
+      // Base isometric plinth
+      svg.append(
+        svgEl("polygon", {
+          points: "72,244 160,264 248,244 160,224",
+          fill: "#f1f2f4",
+          stroke: "#cbd1da",
+          "stroke-width": 1.2,
+        }),
+        svgEl("polygon", {
+          points: "72,244 160,264 160,271 72,251",
+          fill: "#e3e6ec",
+          stroke: "#c4cbd5",
+          "stroke-width": 1,
+        }),
+        svgEl("polygon", {
+          points: "160,264 248,244 248,251 160,271",
+          fill: "#d5dae2",
+          stroke: "#bcc4d0",
+          "stroke-width": 1,
+        }),
+      );
+
       if (ops.length === 0) {
-        refs.operandChamber.replaceChildren(
-          htmlEl("div", { class: "viz-chamber-empty", text: snap.done ? `Returned ${snap.value}` : "empty stack" }),
+        svg.append(
+          svgEl(
+            "text",
+            {
+              x: 160,
+              y: 148,
+              "text-anchor": "middle",
+              class: "viz-axis-label",
+              fill: "#7f8794",
+            },
+            [snap.done ? `Returned ${snap.value}` : "empty stack"],
+          ),
         );
       } else {
-        refs.operandChamber.replaceChildren(
-          ...ops.map((val, idx) => {
-            const isNew = idx >= prevLen;
-            const willConsume = consumeN > 0 && idx >= ops.length - consumeN;
-            const kind = classifyOperand(val);
-            return htmlEl(
-              "div",
+        const visibleOps = ops.slice(-6);
+        const startIndex = ops.length - visibleOps.length;
+        const stepY = visibleOps.length > 4 ? 33 : 38;
+
+        visibleOps.forEach((val, localIdx) => {
+          const idx = startIndex + localIdx;
+          const isNew = idx >= prevLen;
+          const willConsume = consumeN > 0 && idx >= ops.length - consumeN;
+          const kind = classifyOperand(val);
+          const cy = 224 - localIdx * stepY;
+
+          let topFill = "#ffffff";
+          let leftFill = "#f5f6f8";
+          let rightFill = "#e6e9ef";
+          let strokeCol = "#8993a0";
+
+          if (willConsume) {
+            topFill = "#fdf6e7";
+            leftFill = "#f6e7c6";
+            rightFill = "#ebd4a2";
+            strokeCol = "#b87e1e";
+          } else if (isNew) {
+            topFill = "#eef3f9";
+            leftFill = "#dce7f5";
+            rightFill = "#c1d4ec";
+            strokeCol = "#355682";
+          } else if (kind === "record") {
+            topFill = "#edf6f6";
+            leftFill = "#d8ecec";
+            rightFill = "#badbdb";
+            strokeCol = "#1d6468";
+          } else if (kind === "fn") {
+            topFill = "#f3f0fa";
+            leftFill = "#e3dcf3";
+            rightFill = "#cfc3e9";
+            strokeCol = "#5b4b8a";
+          }
+
+          const wg = svgEl("g", { class: isNew ? "viz-iso-drop" : "" });
+          const halfH = 16;
+          const thick = 7;
+          wg.append(
+            svgEl("polygon", {
+              points: `84,${cy} 160,${cy + halfH} 160,${cy + halfH + thick} 84,${cy + thick}`,
+              fill: leftFill,
+              stroke: strokeCol,
+              "stroke-width": 1.05,
+              "stroke-linejoin": "round",
+            }),
+            svgEl("polygon", {
+              points: `160,${cy + halfH} 236,${cy} 236,${cy + thick} 160,${cy + halfH + thick}`,
+              fill: rightFill,
+              stroke: strokeCol,
+              "stroke-width": 1.05,
+              "stroke-linejoin": "round",
+            }),
+            svgEl("polygon", {
+              points: `84,${cy} 160,${cy - halfH} 236,${cy} 160,${cy + halfH}`,
+              fill: topFill,
+              stroke: strokeCol,
+              "stroke-width": isNew || willConsume ? 1.45 : 1.05,
+              "stroke-linejoin": "round",
+            }),
+            svgEl(
+              "text",
               {
-                class: `viz-op-card kind-${kind}${isNew ? " is-push" : ""}${willConsume ? " is-consume" : ""}`,
+                x: 160,
+                y: cy + 3.5,
+                "text-anchor": "middle",
+                fill: "#17191e",
+                class: "viz-iso-wafer-val",
               },
-              [
-                htmlEl("span", { class: "viz-op-idx", text: `#${idx}` }),
-                htmlEl("span", { class: "viz-op-val", text: val }),
-                htmlEl("span", { class: "viz-op-kind", text: kind }),
-              ],
-            );
-          }),
-        );
+              [val.length > 15 ? `${val.slice(0, 14)}…` : val],
+            ),
+            svgEl("line", {
+              x1: 58,
+              y1: cy + 2,
+              x2: 81,
+              y2: cy + 2,
+              stroke: "#cdd2da",
+              "stroke-dasharray": "2 2",
+            }),
+            svgEl(
+              "text",
+              { x: 52, y: cy + 5, "text-anchor": "end", class: "viz-axis-label", fill: "#7f8794" },
+              [`#${idx}`],
+            ),
+            svgEl("line", {
+              x1: 239,
+              y1: cy + 2,
+              x2: 262,
+              y2: cy + 2,
+              stroke: "#cdd2da",
+              "stroke-dasharray": "2 2",
+            }),
+            svgEl(
+              "text",
+              { x: 268, y: cy + 5, class: "viz-axis-label", fill: strokeCol },
+              [kind],
+            ),
+          );
+          svg.append(wg);
+        });
       }
+      refs.operandChamber.replaceChildren(svg);
     }
 
     // 3. Call Frames & Locals
@@ -2373,7 +3120,7 @@ function createMachinePlate(ctx) {
       local.tensorPhase += 1;
       renderTensorStage();
       scheduleTensor();
-    }, 900);
+    }, 1450);
   }
 
   function syncTensorControls() {
