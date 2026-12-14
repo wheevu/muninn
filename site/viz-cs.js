@@ -847,6 +847,7 @@ export function createSortingPlate() {
     // Persistent sculpt listeners on svgA itself so dragging across all bars never loses capture
     svgA.addEventListener("pointerdown", (e) => {
       if (!local.sculpt || local.race || e.button !== 0) return;
+      e.preventDefault();
       local.sculpting = true;
       svgA.setPointerCapture?.(e.pointerId);
       applySculptFromEvent(e);
@@ -1772,6 +1773,7 @@ export function createGraphsPlate() {
       if (local.algo === "mst" || local.brush === "orbit" || e.altKey || e.button !== 0) return;
       const cell = cellFromEvent(e);
       if (!cell) return;
+      e.preventDefault();
       const [x, y] = cell;
       local.painting = true;
       local.paintedStroke.clear();

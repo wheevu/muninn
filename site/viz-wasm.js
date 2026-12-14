@@ -827,7 +827,10 @@ export function createBigOPlate(ctx) {
       }
     };
     hit.addEventListener("pointermove", (e) => scrubFromClientX(e.clientX));
-    hit.addEventListener("pointerdown", (e) => scrubFromClientX(e.clientX));
+    hit.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      scrubFromClientX(e.clientX);
+    });
 
     svg.replaceChildren(gGrid, gCurves, gOverlay, hit);
     applyFocus(local.hoveredId);

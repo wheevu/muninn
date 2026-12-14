@@ -1517,19 +1517,30 @@ footer p {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 4px rgba(23, 25, 30, 0.025);
 }
 
+.viz-svg,
+.viz-svg * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .viz-svg {
   display: block;
   width: 100%;
   height: auto;
-  user-select: none;
+  touch-action: none;
 }
 
 .viz-svg.viz-orbitable {
   cursor: grab;
 }
 
-.viz-svg.is-orbiting {
+.viz-svg.is-orbiting,
+body.is-orbiting,
+body.is-orbiting * {
   cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
 }
 
 .viz-stage-hint {

@@ -289,10 +289,15 @@ export function attachOrbitDrag(svg, cam, onUpdate, opts = {}) {
 
   const isEnabled = (e) => (opts.enabled ? opts.enabled(e) : true);
 
+  const onSelectStart = (e) => {
+    if (dragging) e.preventDefault();
+  };
+
   const onDown = (e) => {
     if (!isEnabled(e)) return;
     if (e.button !== 0 && e.button !== 1) return;
     if (opts.requireAlt && !e.altKey && e.button !== 1) return;
+    e.preventDefault();
     if (snapRaf) {
       cancelAnimationFrame(snapRaf);
       snapRaf = null;
@@ -310,8 +315,13 @@ export function attachOrbitDrag(svg, cam, onUpdate, opts = {}) {
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
     if (!moved && Math.hypot(dx, dy) < 6) return;
-    moved = true;
-    svg.classList.add("is-orbiting");
+    e.preventDefault();
+    if (!moved) {
+      moved = true;
+      svg.classList.add("is-orbiting");
+      document.body.classList.add("is-orbiting");
+      window.getSelection?.()?.removeAllRanges();
+    }
     const nextYaw = startYaw + dx * 0.0075;
     cam.state.yaw = Math.max(minYaw, Math.min(maxYaw, nextYaw));
     cam.state.pitch = Math.max(minPitch, Math.min(maxPitch, startPitch + dy * 0.0055));
@@ -322,6 +332,7 @@ export function attachOrbitDrag(svg, cam, onUpdate, opts = {}) {
     if (!dragging) return;
     dragging = false;
     svg.classList.remove("is-orbiting");
+    document.body.classList.remove("is-orbiting");
     if (moved) {
       // Suppress accidental click right after a drag gesture
       const swallow = (ev) => {
@@ -336,6 +347,8 @@ export function attachOrbitDrag(svg, cam, onUpdate, opts = {}) {
   const onDblClick = (e) => {
     const canReset = opts.allowDblReset ? opts.allowDblReset(e) : isEnabled(e);
     if (!canReset) return;
+    e.preventDefault();
+    window.getSelection?.()?.removeAllRanges();
     const y0 = cam.state.yaw;
     const p0 = cam.state.pitch;
     const y1 = cam.state.defaultYaw;
@@ -360,13 +373,21 @@ export function attachOrbitDrag(svg, cam, onUpdate, opts = {}) {
   svg.addEventListener("pointerdown", onDown);
   window.addEventListener("pointermove", onMove);
   window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+  window.addEventListener("blur", onUp);
+  document.addEventListener("selectstart", onSelectStart);
   svg.addEventListener("dblclick", onDblClick);
 
   return () => {
     if (snapRaf) cancelAnimationFrame(snapRaf);
+    svg.classList.remove("is-orbiting");
+    document.body.classList.remove("is-orbiting");
     svg.removeEventListener("pointerdown", onDown);
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onUp);
+    window.removeEventListener("blur", onUp);
+    document.removeEventListener("selectstart", onSelectStart);
     svg.removeEventListener("dblclick", onDblClick);
   };
 }
