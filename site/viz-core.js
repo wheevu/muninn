@@ -322,7 +322,7 @@ export function attachOrbitDrag(svg, cam, onUpdate, opts = {}) {
       document.body.classList.add("is-orbiting");
       window.getSelection?.()?.removeAllRanges();
     }
-    const nextYaw = startYaw + dx * 0.0075;
+    const nextYaw = startYaw - dx * 0.0075;
     cam.state.yaw = Math.max(minYaw, Math.min(maxYaw, nextYaw));
     cam.state.pitch = Math.max(minPitch, Math.min(maxPitch, startPitch + dy * 0.0055));
     onUpdate();
