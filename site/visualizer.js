@@ -1,10 +1,12 @@
 // Muninn Visualizers Studio Controller.
-// Orchestrates 8 interactive isometric CS plates: 4 driven live by muninn.wasm
-// and 4 interactive 3D algorithm & data-structure playgrounds.
+// Orchestrates 8 interactive isometric 3D CS plates, acoustic sound synthesis,
+// and keyboard shortcuts (1-8, Space, Left/Right, R, M).
 
-import { VizWorker } from "./viz-core.js";
+import { VizWorker, vizAudio } from "./viz-core.js";
 import { createBigOPlate, createEuclidPlate, createMachinePlate, createRecursionPlate } from "./viz-wasm.js";
 import { createGraphsPlate, createHashingPlate, createSortingPlate, createTreesPlate } from "./viz-cs.js";
+
+const PLATE_ORDER = ["big-o", "sorting", "graphs", "trees", "hashing", "recursion", "euclid", "machine"];
 
 export function initVisualizers({ openInPlayground }) {
   const modePlaygroundBtn = document.querySelector("#mode-playground");
@@ -14,6 +16,7 @@ export function initVisualizers({ openInPlayground }) {
   const stage = document.querySelector("#viz-stage");
   const titleEl = document.querySelector("#viz-title");
   const badgeEl = document.querySelector("#viz-badge");
+  const soundBtn = document.querySelector("#viz-sound");
   const tabButtons = [...document.querySelectorAll(".viz-tab")];
 
   if (!modePlaygroundBtn || !modeVizBtn || !playgroundView || !studio || !stage) {
@@ -43,6 +46,22 @@ export function initVisualizers({ openInPlayground }) {
     euclid: () => createEuclidPlate(ctx),
     machine: () => createMachinePlate(ctx),
   };
+
+  function syncSoundBtn() {
+    if (!soundBtn) return;
+    soundBtn.setAttribute("aria-pressed", String(vizAudio.enabled));
+    soundBtn.classList.toggle("is-on", vizAudio.enabled);
+    const lbl = soundBtn.querySelector(".viz-sound-label");
+    if (lbl) lbl.textContent = vizAudio.enabled ? "Sound: On" : "Sound";
+  }
+
+  if (soundBtn) {
+    soundBtn.addEventListener("click", () => {
+      vizAudio.toggle();
+      syncSoundBtn();
+    });
+    syncSoundBtn();
+  }
 
   function mountPlate(plateId) {
     const id = factories[plateId] ? plateId : "big-o";
@@ -106,6 +125,48 @@ export function initVisualizers({ openInPlayground }) {
       }
     });
   }
+
+  // Instrument keyboard shortcuts while inside Visualizers mode
+  window.addEventListener("keydown", (e) => {
+    if (mode !== "visualizers" || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+    if (e.key >= "1" && e.key <= "8") {
+      const target = PLATE_ORDER[Number(e.key) - 1];
+      if (target && target !== activePlateId) {
+        e.preventDefault();
+        mountPlate(target);
+        history.replaceState(null, "", target === "big-o" ? "#visualizers" : `#visualizers/${target}`);
+      }
+      return;
+    }
+    if (e.code === "Space" && activePlate && activePlate.togglePlay) {
+      e.preventDefault();
+      activePlate.togglePlay();
+      return;
+    }
+    if (e.key === "ArrowRight" && activePlate && activePlate.stepBy) {
+      e.preventDefault();
+      activePlate.stepBy(1);
+      return;
+    }
+    if (e.key === "ArrowLeft" && activePlate && activePlate.stepBy) {
+      e.preventDefault();
+      activePlate.stepBy(-1);
+      return;
+    }
+    if ((e.key === "r" || e.key === "R") && activePlate && activePlate.reset) {
+      e.preventDefault();
+      activePlate.reset();
+      return;
+    }
+    if (e.key === "m" || e.key === "M") {
+      e.preventDefault();
+      vizAudio.toggle();
+      syncSoundBtn();
+    }
+  });
 
   function syncFromHash() {
     const h = window.location.hash.replace(/^#/, "");

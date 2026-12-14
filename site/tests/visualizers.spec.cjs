@@ -31,26 +31,28 @@ test("visualizers: all eight CS & WASM plates render and interact cleanly", asyn
   await page.getByRole("button", { name: "Measure edit", exact: true }).click();
   await expect(page.locator(".viz-meta-line")).toContainText("Updated", { timeout: 15000 });
 
-  // 02 Sorting: single + Race x2
+  // 02 Sorting: single + Sculpt + Race x2
   await page.getByRole("tab", { name: /02\s+Sorting/ }).click();
   await expect(page.locator("#viz-title")).toHaveText("Sorting");
   await expect(page.locator(".viz-stat-pill")).toHaveCount(4);
+  await page.getByRole("button", { name: "Sculpt", exact: true }).click();
   await page.getByRole("button", { name: "Race x2", exact: true }).click();
   await expect(page.locator(".viz-race-lane")).toHaveCount(2);
   await page.getByRole("button", { name: "Radix LSD", exact: true }).first().click();
 
-  // 03 Graphs: A*, Prim MST, terrain presets
+  // 03 Graphs: A*, Maze, Prim MST
   await page.getByRole("tab", { name: /03\s+Graphs/ }).click();
   await expect(page.locator("#viz-title")).toHaveText("Graphs");
   await expect(page.locator(".viz-stat-pill")).toHaveCount(4);
+  await page.getByRole("button", { name: "Maze", exact: true }).click();
   await page.getByRole("button", { name: "Prim MST", exact: true }).click();
   await expect(page.locator(".viz-stat-strip")).toContainText("MST Cost");
 
   // 04 Trees & Heaps: AVL + Min-Heap + traversals
   await page.getByRole("tab", { name: /04\s+Trees/ }).click();
   await expect(page.locator("#viz-title")).toHaveText("Trees & Heaps");
-  await page.getByRole("button", { name: "Sorted 10..70", exact: true }).click();
-  await expect(page.locator(".viz-stat-pill").first()).toContainText("7");
+  await page.getByRole("button", { name: "+ Insert", exact: true }).click();
+  await expect(page.locator(".viz-stat-pill").first()).toContainText("8");
   await page.getByRole("button", { name: "Min-Heap", exact: true }).click();
   await expect(page.locator(".viz-svg")).toContainText("Backing array");
 
@@ -63,23 +65,32 @@ test("visualizers: all eight CS & WASM plates render and interact cleanly", asyn
   await page.getByRole("button", { name: "Thrash", exact: true }).click();
   await expect(page.locator(".viz-stat-strip")).toContainText("Hits");
 
-  // 06 Recursion: call tree + DP Memo overlay + pow(2, 13)
+  // 06 Recursion: call tree + DP Memo table & reuse arcs + pow(2, 13)
   await page.getByRole("tab", { name: /06\s+Recursion/ }).click();
   await expect(page.locator("#viz-title")).toHaveText("Recursion");
   await expect(page.locator(".viz-tree-node")).toHaveCount(25, { timeout: 10000 });
   await page.getByRole("button", { name: "Memo DP", exact: true }).click();
   await expect(page.locator(".viz-stat-strip")).toContainText("saved");
+  await expect(page.locator(".viz-memo-dock")).toBeVisible();
   await page.getByRole("button", { name: "pow(2, 13)", exact: true }).click();
   await expect(page.locator(".viz-tree-node")).toHaveCount(5, { timeout: 10000 });
 
-  // 07 Euclid & Search: GCD tiling + Binary Search in muninn.wasm
+  // 07 Euclid & Search: GCD tiling + Spiral + Binary Search (n=32)
   await page.getByRole("tab", { name: /07\s+Euclid/ }).click();
   await expect(page.locator("#viz-title")).toHaveText("Euclid & Search");
   await expect(page.locator(".viz-eq-step")).toHaveCount(3, { timeout: 10000 });
   await page.getByRole("button", { name: "89, 55", exact: true }).click();
   await expect(page.locator(".viz-eq-step")).toHaveCount(9, { timeout: 10000 });
   await page.getByRole("button", { name: "Binary Search", exact: true }).click();
+  await page.getByRole("button", { name: "n=32", exact: true }).click();
   await expect(page.locator(".viz-eq-step").first()).toContainText("mid=", { timeout: 10000 });
+
+  // Sound toggle pill
+  const soundBtn = page.locator("#viz-sound");
+  await soundBtn.click();
+  await expect(soundBtn).toHaveAttribute("aria-pressed", "true");
+  await soundBtn.click();
+  await expect(soundBtn).toHaveAttribute("aria-pressed", "false");
 
   // 08 VM & Tensors: Stack VM + Tensors Matrix & 3D Iso + Shape Trap + Playground round-trip
   await page.getByRole("tab", { name: /08\s+VM/ }).click();

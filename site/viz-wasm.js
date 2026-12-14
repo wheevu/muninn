@@ -1,22 +1,29 @@
-// WASM-backed visualizers: every measurement, call frame, division, search step,
-// bytecode slot, and tensor value executes directly on muninn.wasm.
+// WASM-backed visualizers: every complexity point, call frame, Euclid division,
+// binary search probe, bytecode wafer, and tensor value executes on muninn.wasm.
 
 import {
   FUEL_CAP,
+  attachOrbitDrag,
+  createIsoCamera,
+  draftingChrome,
+  easeInOutCubic,
+  easeOutCubic,
   evalCubicBezier,
   fmtCompact,
   fmtInt,
   htmlEl,
+  isoBox3D,
   isoPrism,
-  isoSlab,
+  lerp,
   makeSegmented,
   prefersReducedMotion,
   statPill,
   svgEl,
+  vizAudio,
 } from "./viz-core.js";
 
 /* ========================================================================== */
-/* Plate 01: Big O Complexity (muninn.wasm)                                   */
+/* Plate 01: Big O Complexity (Orbitable 3D Ribbons + Spotlight + muninn.wasm)*/
 /* ========================================================================== */
 
 const BIG_O_CURVES = [
@@ -79,6 +86,7 @@ const BIG_O_CURVES = [
 ];
 
 export function createBigOPlate(ctx) {
+  const cam = createIsoCamera({ cx: 432, cy: 266, yaw: 0.28, pitch: 0.48, scale: 1 });
   const local = {
     scale: "log",
     viewMode: "iso",
@@ -86,6 +94,7 @@ export function createBigOPlate(ctx) {
     scrubN: 18,
     activeIds: new Set(BIG_O_CURVES.filter((c) => c.defaultOn).map((c) => c.id)),
     selectedId: "o2n",
+    hoveredId: null,
     sources: Object.fromEntries(BIG_O_CURVES.map((c) => [c.id, c.body])),
     data: new Map(),
     drawerOpen: false,
@@ -93,6 +102,7 @@ export function createBigOPlate(ctx) {
     rafId: null,
     sweepProgress: 1,
     diagnostics: null,
+    detachOrbit: null,
   };
 
   let refs = {};
@@ -139,9 +149,7 @@ export function createBigOPlate(ctx) {
       }
       if (local.scrubN > local.maxN) local.scrubN = local.maxN;
       syncScrubber();
-      if (refs.status) {
-        refs.status.textContent = `${ids.length * local.maxN} WASM runs`;
-      }
+      if (refs.status) refs.status.textContent = `${ids.length * local.maxN} WASM runs`;
       if (animate && !prefersReducedMotion()) {
         startSweepAnim();
       } else {
@@ -202,14 +210,11 @@ export function createBigOPlate(ctx) {
     const t0 = performance.now();
     const tick = (now) => {
       const raw = Math.min(1, (now - t0) / duration);
-      local.sweepProgress = 1 - Math.pow(1 - raw, 3);
+      local.sweepProgress = easeOutCubic(raw);
       drawChart();
       renderReadout();
-      if (raw < 1) {
-        local.rafId = requestAnimationFrame(tick);
-      } else {
-        local.rafId = null;
-      }
+      if (raw < 1) local.rafId = requestAnimationFrame(tick);
+      else local.rafId = null;
     };
     local.rafId = requestAnimationFrame(tick);
   }
@@ -239,19 +244,15 @@ export function createBigOPlate(ctx) {
     const H = 398;
     const bounds = computeYBounds();
 
-    // Adjusted camera margins so right-side labels have clear room and never clip or collide.
-    const ox = 236;
-    const oy = 188;
-    const ux = 485;
-    const uy = 64;
-    const vx = -162;
-    const vy = 102;
-    const zh = 164;
-
-    const proj = (u, v, z) => ({
-      x: ox + u * ux + v * vx,
-      y: oy + u * uy + v * vy - z * zh,
-    });
+    // Orbitable 3D world space centered at (0, 0):
+    // u in [0,1] -> x in [-245, +245]
+    // v in [0,1] -> y in [-135, +135] (back O(2^n) to front O(1))
+    // z in [0,1] -> elevation [0, 178]
+    const spanX = 480;
+    const spanY = 260;
+    const spanZ = 180;
+    const proj = (u, v, z) => cam.proj((u - 0.5) * spanX, (v - 0.5) * spanY, z * spanZ);
+    const depthOf = (u, v, z) => cam.depth((u - 0.5) * spanX, (v - 0.5) * spanY, z * spanZ);
 
     const zOf = (steps) => {
       const clamped = Math.max(1, steps);
@@ -267,38 +268,32 @@ export function createBigOPlate(ctx) {
     const laneV = (idx) => (laneCount <= 1 ? 0.5 : idx / (laneCount - 1));
 
     const gFloor = svgEl("g");
-    const f00 = proj(0, 0, 0);
-    const f10 = proj(1, 0, 0);
-    const f11 = proj(1, 1, 0);
-    const f01 = proj(0, 1, 0);
+    gFloor.append(draftingChrome(W, H, "Drag to orbit 3D · Dbl-click reset · Click ribbon to focus", "top"));
 
+    // 3D base plinth using full backface-culled isoBox3D so orbiting never turns inside out
     gFloor.append(
-      svgEl("polygon", {
-        points: `${f00.x},${f00.y} ${f10.x},${f10.y} ${f11.x},${f11.y} ${f01.x},${f01.y}`,
-        fill: "#f7f7f5",
-        stroke: "#dce0e6",
-        "stroke-width": 1.1,
-      }),
-      svgEl("polygon", {
-        points: `${f01.x},${f01.y} ${f11.x},${f11.y} ${f11.x},${f11.y + 8} ${f01.x},${f01.y + 8}`,
-        fill: "#eaecef",
-        stroke: "#d2d7df",
-        "stroke-width": 0.9,
-      }),
-      svgEl("polygon", {
-        points: `${f11.x},${f11.y} ${f10.x},${f10.y} ${f10.x},${f10.y + 8} ${f11.x},${f11.y + 8}`,
-        fill: "#e0e4ea",
-        stroke: "#cdd3dc",
-        "stroke-width": 0.9,
-      }),
+      isoBox3D(
+        (x, y, z) => cam.proj(x, y, z),
+        -spanX / 2,
+        -spanY / 2,
+        spanX / 2,
+        spanY / 2,
+        -10,
+        0,
+        { top: "#f7f7f5", left: "#eaecef", right: "#dfe3ea", stroke: "#d2d7df" },
+        { strokeWidth: 1.05 },
+      ),
     );
 
+    // Back elevation wall (v=0)
+    const f00 = proj(0, 0, 0);
+    const f10 = proj(1, 0, 0);
     const backWallTop0 = proj(0, 0, 1);
     const backWallTop1 = proj(1, 0, 1);
     gFloor.append(
       svgEl("polygon", {
-        points: `${f00.x},${f00.y} ${f10.x},${f10.y} ${backWallTop1.x},${backWallTop1.y} ${backWallTop0.x},${backWallTop0.y}`,
-        fill: "rgba(255, 255, 255, 0.58)",
+        points: `${f00.x.toFixed(1)},${f00.y.toFixed(1)} ${f10.x.toFixed(1)},${f10.y.toFixed(1)} ${backWallTop1.x.toFixed(1)},${backWallTop1.y.toFixed(1)} ${backWallTop0.x.toFixed(1)},${backWallTop0.y.toFixed(1)}`,
+        fill: "rgba(255, 255, 255, 0.56)",
         stroke: "#e5e8ee",
         "stroke-width": 1,
       }),
@@ -332,7 +327,6 @@ export function createBigOPlate(ctx) {
       }
     }
 
-    // Place FUEL 2M badge on the left edge of the back wall so it never collides with right-side labels.
     if (bounds.maxVal >= FUEL_CAP * 0.75) {
       const zFuel = zOf(FUEL_CAP);
       const fa = proj(0, 0, zFuel);
@@ -364,10 +358,10 @@ export function createBigOPlate(ctx) {
     });
 
     gFloor.append(
-      svgEl("text", { x: 355, y: H - 6, class: "viz-axis-title", "text-anchor": "middle" }, ["Input size (n)"]),
+      svgEl("text", { x: 355, y: H - 8, class: "viz-axis-title", "text-anchor": "middle" }, ["Input size (n)"]),
       svgEl(
         "text",
-        { x: 18, y: 155, class: "viz-axis-title", "text-anchor": "middle", transform: "rotate(-90 18 155)" },
+        { x: 18, y: 165, class: "viz-axis-title", "text-anchor": "middle", transform: "rotate(-90 18 165)" },
         [local.scale === "log" ? "VM instructions (log₁₀)" : "VM instructions"],
       ),
     );
@@ -375,7 +369,7 @@ export function createBigOPlate(ctx) {
     const sweepMaxN = 1 + local.sweepProgress * (local.maxN - 1);
     const scrubU = (local.scrubN - 1) / Math.max(1, local.maxN - 1);
 
-    // Scrub floor rail drawn BEFORE ribbons so it never crosses over labels or ribbons.
+    // Translucent vertical scrub slice curtain at activeU
     const gOverlay = svgEl("g");
     const activeU = local.sweepProgress < 1 ? (sweepMaxN - 1) / Math.max(1, local.maxN - 1) : scrubU;
     const s0 = proj(activeU, 0, 0);
@@ -386,21 +380,14 @@ export function createBigOPlate(ctx) {
         y1: s0.y,
         x2: s1.x,
         y2: s1.y,
-        stroke: "rgba(23, 25, 30, 0.32)",
-        "stroke-width": 1.3,
+        stroke: "rgba(23, 25, 30, 0.34)",
+        "stroke-width": 1.35,
         "stroke-dasharray": "4 3",
       }),
     );
     if (local.sweepProgress >= 1) {
       gOverlay.append(
-        svgEl("rect", {
-          x: s1.x - 22,
-          y: s1.y + 10,
-          width: 44,
-          height: 18,
-          rx: 4,
-          fill: "#17191e",
-        }),
+        svgEl("rect", { x: s1.x - 22, y: s1.y + 10, width: 44, height: 18, rx: 4, fill: "#17191e" }),
         svgEl(
           "text",
           { x: s1.x, y: s1.y + 22.5, fill: "#ffffff", class: "viz-crosshair-badge", "text-anchor": "middle" },
@@ -412,14 +399,19 @@ export function createBigOPlate(ctx) {
     const gRibbons = svgEl("g");
     const gLabels = svgEl("g");
     const endLabels = [];
-    const ribbonThick = 0.02;
+    const ribbonThick = 0.022;
+    const focusId = local.hoveredId;
 
-    orderedCurves.forEach((c, idx) => {
-      if (!local.activeIds.has(c.id)) return;
+    // Sort ribbons back-to-front dynamically by camera depth!
+    const sortedLanes = orderedCurves
+      .map((c, idx) => ({ c, v: laneV(idx), d: depthOf(0.5, laneV(idx), 0) }))
+      .sort((a, b) => a.d - b.d);
+
+    for (const { c, v } of sortedLanes) {
+      if (!local.activeIds.has(c.id)) continue;
       const pts = (local.data.get(c.id) || []).filter((p) => typeof p.steps === "number");
-      if (pts.length === 0) return;
+      if (pts.length === 0) continue;
 
-      const v = laneV(idx);
       const topFront = [];
       const topBack = [];
       const baseFront = [];
@@ -446,15 +438,28 @@ export function createBigOPlate(ctx) {
         }
       }
 
-      if (topFront.length < 2) return;
+      if (topFront.length < 2) continue;
       const isSelected = c.id === local.selectedId;
-      const rg = svgEl("g", { style: "cursor:pointer" });
+      const dimmed = focusId && focusId !== c.id;
+      const rg = svgEl("g", { style: "cursor:pointer", opacity: dimmed ? 0.24 : 1 });
       rg.addEventListener("click", (e) => {
         e.stopPropagation();
         local.selectedId = c.id;
         syncDrawer();
         drawChart();
         renderReadout();
+      });
+      rg.addEventListener("pointerenter", () => {
+        if (local.hoveredId !== c.id) {
+          local.hoveredId = c.id;
+          drawChart();
+        }
+      });
+      rg.addEventListener("pointerleave", () => {
+        if (local.hoveredId === c.id) {
+          local.hoveredId = null;
+          drawChart();
+        }
       });
 
       const wallPts = [
@@ -465,7 +470,7 @@ export function createBigOPlate(ctx) {
         svgEl("polygon", {
           points: wallPts,
           fill: c.color,
-          "fill-opacity": isSelected ? 0.22 : 0.11,
+          "fill-opacity": isSelected || focusId === c.id ? 0.24 : 0.11,
         }),
       );
 
@@ -477,19 +482,17 @@ export function createBigOPlate(ctx) {
         svgEl("polygon", {
           points: bevelPts,
           fill: c.color,
-          "fill-opacity": isSelected ? 0.44 : 0.25,
+          "fill-opacity": isSelected || focusId === c.id ? 0.48 : 0.26,
         }),
       );
 
-      const ridgeD = topFront
-        .map((p, k) => `${k === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-        .join(" ");
+      const ridgeD = topFront.map((p, k) => `${k === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
       rg.append(
         svgEl("path", {
           d: ridgeD,
           fill: "none",
           stroke: c.color,
-          "stroke-width": isSelected ? 2.5 : 1.75,
+          "stroke-width": isSelected || focusId === c.id ? 2.6 : 1.75,
           "stroke-linecap": "round",
           "stroke-linejoin": "round",
         }),
@@ -501,7 +504,8 @@ export function createBigOPlate(ctx) {
           id: c.id,
           label: c.label,
           color: c.color,
-          isSelected,
+          isSelected: isSelected || focusId === c.id,
+          dimmed,
           anchorX: endPt.x,
           anchorY: endPt.y,
           y: endPt.y,
@@ -520,14 +524,14 @@ export function createBigOPlate(ctx) {
               x2: pos.x,
               y2: pos.y,
               stroke: c.color,
-              "stroke-opacity": 0.42,
-              "stroke-width": 1,
+              "stroke-opacity": 0.45,
+              "stroke-width": 1.1,
               "stroke-dasharray": "2 2",
             }),
             svgEl("circle", {
               cx: pos.x,
               cy: pos.y,
-              r: isSelected ? 5.2 : 4,
+              r: isSelected || focusId === c.id ? 5.4 : 4,
               fill: "#ffffff",
               stroke: c.color,
               "stroke-width": 2.3,
@@ -547,11 +551,12 @@ export function createBigOPlate(ctx) {
       }
 
       gRibbons.append(rg);
-    });
+    }
 
-    // Collision-resolved right-column labels in a clean top layer with subtle leader ticks.
+    // Collision-resolved right-column labels in a clean top layer
     if (endLabels.length > 0) {
-      const labelX = f10.x + 34;
+      const maxAnchorX = Math.max(...endLabels.map((e) => e.anchorX), f10.x);
+      const labelX = Math.min(W - 86, maxAnchorX + 26);
       endLabels.sort((a, b) => a.y - b.y);
       const minGap = 18;
       for (let i = 1; i < endLabels.length; i += 1) {
@@ -559,10 +564,9 @@ export function createBigOPlate(ctx) {
           endLabels[i].y = endLabels[i - 1].y + minGap;
         }
       }
-      const maxLabelY = H - 24;
+      const maxLabelY = H - 28;
       if (endLabels[endLabels.length - 1].y > maxLabelY) {
-        let overflow = endLabels[endLabels.length - 1].y - maxLabelY;
-        endLabels[endLabels.length - 1].y -= overflow;
+        endLabels[endLabels.length - 1].y = maxLabelY;
         for (let i = endLabels.length - 2; i >= 0; i -= 1) {
           if (endLabels[i + 1].y - endLabels[i].y < minGap) {
             endLabels[i].y = endLabels[i + 1].y - minGap;
@@ -572,7 +576,7 @@ export function createBigOPlate(ctx) {
 
       for (const item of endLabels) {
         const ly = Math.max(20, Math.min(maxLabelY, item.y));
-        const tag = svgEl("g", { style: "cursor:pointer" });
+        const tag = svgEl("g", { style: "cursor:pointer", opacity: item.dimmed ? 0.3 : 1 });
         tag.addEventListener("click", (e) => {
           e.stopPropagation();
           local.selectedId = item.id;
@@ -591,7 +595,7 @@ export function createBigOPlate(ctx) {
           svgEl("rect", {
             x: labelX,
             y: ly - 9,
-            width: 72,
+            width: 74,
             height: 17,
             rx: 4,
             fill: "#fcfcfb",
@@ -599,39 +603,13 @@ export function createBigOPlate(ctx) {
             stroke: item.isSelected ? item.color : "none",
             "stroke-width": 1,
           }),
-          svgEl(
-            "text",
-            {
-              x: labelX + 5,
-              y: ly + 3.5,
-              fill: item.color,
-              class: "viz-curve-tag",
-            },
-            [item.label],
-          ),
+          svgEl("text", { x: labelX + 5, y: ly + 3.5, fill: item.color, class: "viz-curve-tag" }, [item.label]),
         );
         gLabels.append(tag);
       }
     }
 
-    const hit = svgEl("rect", { x: 40, y: 16, width: f10.x - 24, height: H - 32, fill: "transparent", class: "viz-hit" });
-    const scrubFromClientX = (clientX) => {
-      if (local.sweepProgress < 1) return;
-      const rect = svg.getBoundingClientRect();
-      const svgX = ((clientX - rect.left) / rect.width) * W;
-      const ratio = (svgX - (ox + vx * 0.5)) / ux;
-      const n = Math.max(1, Math.min(local.maxN, Math.round(1 + ratio * (local.maxN - 1))));
-      if (n !== local.scrubN) {
-        local.scrubN = n;
-        syncScrubber();
-        drawChart();
-        renderReadout();
-      }
-    };
-    hit.addEventListener("pointermove", (e) => scrubFromClientX(e.clientX));
-    hit.addEventListener("pointerdown", (e) => scrubFromClientX(e.clientX));
-
-    svg.replaceChildren(gFloor, gOverlay, hit, gRibbons, gLabels);
+    svg.replaceChildren(gFloor, gOverlay, gRibbons, gLabels);
   }
 
   function drawChart() {
@@ -661,27 +639,23 @@ export function createBigOPlate(ctx) {
     };
 
     const gGrid = svgEl("g", { class: "viz-grid" });
+    gGrid.append(draftingChrome(W, H, "Drag across plot to inspect n"));
     if (local.scale === "log") {
       for (let exp = bounds.logMin; exp <= bounds.logMax; exp += 1) {
         const val = Math.pow(10, exp);
         const y = yOf(val);
         gGrid.append(
           svgEl("line", { x1: pad.l, y1: y, x2: W - pad.r, y2: y, class: "viz-grid-line" }),
-          svgEl("text", { x: pad.l - 10, y: y + 4, class: "viz-axis-label", "text-anchor": "end" }, [
-            fmtCompact(val),
-          ]),
+          svgEl("text", { x: pad.l - 10, y: y + 4, class: "viz-axis-label", "text-anchor": "end" }, [fmtCompact(val)]),
         );
       }
     } else {
-      const ticks = 5;
-      for (let i = 0; i <= ticks; i += 1) {
-        const val = (bounds.maxVal / ticks) * i;
-        const y = pad.t + plotH - (i / ticks) * plotH;
+      for (let i = 0; i <= 5; i += 1) {
+        const val = (bounds.maxVal / 5) * i;
+        const y = pad.t + plotH - (i / 5) * plotH;
         gGrid.append(
           svgEl("line", { x1: pad.l, y1: y, x2: W - pad.r, y2: y, class: "viz-grid-line" }),
-          svgEl("text", { x: pad.l - 10, y: y + 4, class: "viz-axis-label", "text-anchor": "end" }, [
-            fmtCompact(val),
-          ]),
+          svgEl("text", { x: pad.l - 10, y: y + 4, class: "viz-axis-label", "text-anchor": "end" }, [fmtCompact(val)]),
         );
       }
     }
@@ -698,18 +672,10 @@ export function createBigOPlate(ctx) {
     }
 
     gGrid.append(
-      svgEl("text", { x: pad.l + plotW / 2, y: H - 5, class: "viz-axis-title", "text-anchor": "middle" }, [
-        "Input size (n)",
-      ]),
+      svgEl("text", { x: pad.l + plotW / 2, y: H - 5, class: "viz-axis-title", "text-anchor": "middle" }, ["Input size (n)"]),
       svgEl(
         "text",
-        {
-          x: 15,
-          y: pad.t + plotH / 2,
-          class: "viz-axis-title",
-          "text-anchor": "middle",
-          transform: `rotate(-90 15 ${pad.t + plotH / 2})`,
-        },
+        { x: 15, y: pad.t + plotH / 2, class: "viz-axis-title", "text-anchor": "middle", transform: `rotate(-90 15 ${pad.t + plotH / 2})` },
         [local.scale === "log" ? "VM instructions (log₁₀)" : "VM instructions"],
       ),
     );
@@ -726,9 +692,9 @@ export function createBigOPlate(ctx) {
 
     const sweepMaxN = 1 + local.sweepProgress * (local.maxN - 1);
     const sweepX = xOf(sweepMaxN);
-
     const gCurves = svgEl("g");
     const endLabels = [];
+    const focusId = local.hoveredId;
 
     for (const c of BIG_O_CURVES) {
       if (!local.activeIds.has(c.id)) continue;
@@ -743,66 +709,50 @@ export function createBigOPlate(ctx) {
           const prev = visiblePts[visiblePts.length - 1];
           if (prev) {
             const frac = (sweepMaxN - prev.raw.n) / (p.n - prev.raw.n);
-            const yNext = yOf(p.steps);
             visiblePts.push({
               x: sweepX,
-              y: prev.y + (yNext - prev.y) * Math.max(0, Math.min(1, frac)),
+              y: prev.y + (yOf(p.steps) - prev.y) * Math.max(0, Math.min(1, frac)),
               raw: null,
             });
           }
           break;
         }
       }
-
       if (visiblePts.length === 0) continue;
+
       const d = visiblePts.map((pt, idx) => `${idx === 0 ? "M" : "L"}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ");
       const isSelected = c.id === local.selectedId;
+      const dimmed = focusId && focusId !== c.id;
       gCurves.append(
         svgEl("path", {
           d,
           fill: "none",
           stroke: c.color,
-          "stroke-width": isSelected ? 2.6 : 1.9,
+          "stroke-width": isSelected || focusId === c.id ? 2.6 : 1.9,
           "stroke-linecap": "round",
           "stroke-linejoin": "round",
-          opacity: isSelected ? 1 : 0.85,
+          opacity: dimmed ? 0.2 : isSelected ? 1 : 0.86,
         }),
       );
 
-      for (const pt of visiblePts) {
-        if (pt.raw && pt.raw.fuelTrapped) {
-          gCurves.append(
-            svgEl("path", {
-              d: `M${pt.x},${pt.y - 6} L${pt.x + 6},${pt.y} L${pt.x},${pt.y + 6} L${pt.x - 6},${pt.y} Z`,
-              fill: "#9e3434",
-              stroke: "#ffffff",
-              "stroke-width": 1.5,
-            }),
-          );
-        }
-      }
-
       const last = visiblePts[visiblePts.length - 1];
       if (local.sweepProgress < 1) {
-        gCurves.append(
-          svgEl("circle", { cx: last.x, cy: last.y, r: 4, fill: c.color, stroke: "#ffffff", "stroke-width": 1.5 }),
-        );
+        gCurves.append(svgEl("circle", { cx: last.x, cy: last.y, r: 4, fill: c.color, stroke: "#ffffff", "stroke-width": 1.5 }));
       } else {
-        endLabels.push({ id: c.id, label: c.label, color: c.color, y: last.y });
+        endLabels.push({ id: c.id, label: c.label, color: c.color, y: last.y, dimmed });
       }
     }
 
     endLabels.sort((a, b) => a.y - b.y);
-    const minGap = 16;
     for (let i = 1; i < endLabels.length; i += 1) {
-      if (endLabels[i].y - endLabels[i - 1].y < minGap) {
-        endLabels[i].y = endLabels[i - 1].y + minGap;
-      }
+      if (endLabels[i].y - endLabels[i - 1].y < 16) endLabels[i].y = endLabels[i - 1].y + 16;
     }
     for (const item of endLabels) {
       const clampedY = Math.min(pad.t + plotH, Math.max(pad.t + 8, item.y));
       gCurves.append(
-        svgEl("text", { x: W - pad.r + 10, y: clampedY + 4, fill: item.color, class: "viz-curve-tag" }, [item.label]),
+        svgEl("text", { x: W - pad.r + 10, y: clampedY + 4, fill: item.color, opacity: item.dimmed ? 0.3 : 1, class: "viz-curve-tag" }, [
+          item.label,
+        ]),
       );
     }
 
@@ -814,11 +764,9 @@ export function createBigOPlate(ctx) {
       gOverlay.append(
         svgEl("line", { x1: cx, y1: pad.t, x2: cx, y2: pad.t + plotH, class: "viz-crosshair" }),
         svgEl("rect", { x: cx - 22, y: pad.t - 20, width: 44, height: 18, rx: 4, fill: "#17191e" }),
-        svgEl(
-          "text",
-          { x: cx, y: pad.t - 7.5, fill: "#ffffff", class: "viz-crosshair-badge", "text-anchor": "middle" },
-          [`n=${local.scrubN}`],
-        ),
+        svgEl("text", { x: cx, y: pad.t - 7.5, fill: "#ffffff", class: "viz-crosshair-badge", "text-anchor": "middle" }, [
+          `n=${local.scrubN}`,
+        ]),
       );
       for (const c of BIG_O_CURVES) {
         if (!local.activeIds.has(c.id)) continue;
@@ -877,7 +825,7 @@ export function createBigOPlate(ctx) {
         const ratio = steps && baseStep ? steps / baseStep : null;
         const trap = pt && pt.fuelTrapped;
 
-        return htmlEl(
+        const card = htmlEl(
           "button",
           {
             type: "button",
@@ -918,6 +866,17 @@ export function createBigOPlate(ctx) {
             }),
           ],
         );
+        card.addEventListener("pointerenter", () => {
+          local.hoveredId = c.id;
+          drawChart();
+        });
+        card.addEventListener("pointerleave", () => {
+          if (local.hoveredId === c.id) {
+            local.hoveredId = null;
+            drawChart();
+          }
+        });
+        return card;
       }),
     );
   }
@@ -927,9 +886,7 @@ export function createBigOPlate(ctx) {
     const curve = BIG_O_CURVES.find((c) => c.id === local.selectedId) || BIG_O_CURVES[0];
     refs.codeEditor.value = local.sources[curve.id];
     if (refs.drawerTabs) {
-      for (const btn of refs.drawerTabs.children) {
-        btn.classList.toggle("is-active", btn.dataset.curve === curve.id);
-      }
+      for (const btn of refs.drawerTabs.children) btn.classList.toggle("is-active", btn.dataset.curve === curve.id);
     }
   }
 
@@ -972,10 +929,18 @@ export function createBigOPlate(ctx) {
     );
 
     const svg = svgEl("svg", {
-      class: "viz-svg",
+      class: "viz-svg viz-orbitable",
       viewBox: "0 0 920 398",
       role: "img",
       "aria-label": "Measured Muninn VM instructions plotted against input size n",
+    });
+
+    local.detachOrbit = attachOrbitDrag(svg, cam, drawChart, {
+      enabled: () => local.viewMode === "iso",
+      minPitch: 0.24,
+      maxPitch: 0.96,
+      minYaw: -0.65,
+      maxYaw: 0.95,
     });
 
     const nBadge = htmlEl("span", { class: "viz-event-caption", text: `n = ${local.scrubN}` });
@@ -989,12 +954,14 @@ export function createBigOPlate(ctx) {
       onInput: (e) => {
         local.scrubN = Number(e.target.value);
         syncScrubber();
+        const pts = local.data.get(local.selectedId) || [];
+        const pt = pts.find((p) => p.n === local.scrubN);
+        if (pt && pt.steps) vizAudio.tone(Math.min(1, Math.log10(Math.max(10, pt.steps)) / 6), { dur: 0.08 });
         drawChart();
         renderReadout();
       },
     });
     const status = htmlEl("span", { class: "viz-meta-line", text: "Sweeping..." });
-
     const cards = htmlEl("div", { class: "viz-curve-grid" });
 
     const codeEditor = htmlEl("textarea", {
@@ -1106,12 +1073,17 @@ export function createBigOPlate(ctx) {
     unmount() {
       local.sweepToken += 1;
       stopAnim();
+      if (local.detachOrbit) local.detachOrbit();
+    },
+    reset() {
+      cam.reset();
+      startSweepAnim();
     },
   };
 }
 
 /* ========================================================================== */
-/* Plate 06: Recursion & Memoization (muninn.wasm)                            */
+/* Plate 06: Recursion & Memoization Reuse Arcs (muninn.wasm)                 */
 /* ========================================================================== */
 
 const RECURSION_PRESETS = [
@@ -1215,7 +1187,8 @@ function extractCallTree(traceResult) {
         enterSteps: snap.steps,
         exitSteps: snap.steps,
         returnValue: null,
-        memoState: "compute", // "compute" | "hit" | "pruned"
+        memoState: "compute",
+        memoOriginId: null,
       };
       nodes.push(node);
       if (parentId !== null) nodes[parentId].children.push(id);
@@ -1232,8 +1205,8 @@ function extractCallTree(traceResult) {
     }
   }
 
-  // Classify DP memoization pruning cleanly from top-down DFS order.
-  const cachedKeys = new Set();
+  // Track origin node ID for each memoized key so HIT nodes can arc directly back to their cache source!
+  const cachedOrigin = new Map();
   function markMemo(id, ancestorPruned) {
     const node = nodes[id];
     if (ancestorPruned) {
@@ -1241,28 +1214,28 @@ function extractCallTree(traceResult) {
       for (const cid of node.children) markMemo(cid, true);
       return;
     }
-    if (cachedKeys.has(node.callKey)) {
+    if (cachedOrigin.has(node.callKey)) {
       node.memoState = "hit";
+      node.memoOriginId = cachedOrigin.get(node.callKey);
       for (const cid of node.children) markMemo(cid, true);
       return;
     }
     node.memoState = "compute";
     for (const cid of node.children) markMemo(cid, false);
-    cachedKeys.add(node.callKey);
+    cachedOrigin.set(node.callKey, id);
   }
   for (const n of nodes) {
     if (n.parentId === null) markMemo(n.id, false);
   }
 
   const finalSnap = snapshots[snapshots.length - 1];
-  const uniqueCount = seenCounts.size;
   const prunedCount = nodes.filter((n) => n.memoState === "pruned").length;
 
   return {
     nodes,
     events,
     peakDepth,
-    uniqueCount,
+    uniqueCount: seenCounts.size,
     prunedCount,
     totalSteps: finalSnap ? finalSnap.steps : 0,
     finalValue: finalSnap ? finalSnap.value : null,
@@ -1316,6 +1289,7 @@ export function createRecursionPlate(ctx) {
     speed: 1,
     highlightRepeats: true,
     memoOverlay: false,
+    hoveredKey: null,
     timerId: null,
     pulseRaf: null,
     loadToken: 0,
@@ -1345,6 +1319,15 @@ export function createRecursionPlate(ctx) {
     const baseMs = Math.round(740 / local.speed);
     local.timerId = setTimeout(() => {
       local.cursor += 1;
+      const ev = local.tree.events[local.cursor];
+      if (ev) {
+        const node = local.tree.nodes[ev.nodeId];
+        const depthNorm = node ? Math.min(1, node.depth / Math.max(1, local.tree.peakDepth)) : 0.4;
+        vizAudio.tone(ev.kind === "call" ? 0.25 + depthNorm * 0.55 : 0.75 - depthNorm * 0.4, {
+          type: ev.kind === "return" ? "triangle" : "sine",
+          dur: 0.11,
+        });
+      }
       renderStep(true);
       scheduleNext();
     }, baseMs);
@@ -1381,8 +1364,7 @@ export function createRecursionPlate(ctx) {
     const t0 = performance.now();
     const tick = (now) => {
       const raw = Math.min(1, (now - t0) / dur);
-      const eased = 1 - Math.pow(1 - raw, 3);
-      const pt = evalCubicBezier(from, p1, p2, to, eased);
+      const pt = evalCubicBezier(from, p1, p2, to, easeOutCubic(raw));
       group.setAttribute("transform", `translate(${pt.x.toFixed(1)},${pt.y.toFixed(1)})`);
       group.setAttribute("opacity", raw > 0.85 ? String((1 - raw) / 0.15) : "1");
       if (raw < 1) local.pulseRaf = requestAnimationFrame(tick);
@@ -1404,11 +1386,13 @@ export function createRecursionPlate(ctx) {
 
     const gStrata = svgEl("g");
     const gEdges = svgEl("g");
+    const gMemoArcs = svgEl("g");
     const gNodes = svgEl("g");
     const pulseLayer = svgEl("g");
     refs.pulseLayer = pulseLayer;
 
-    // Fit isometric depth strata tightly around actual node X-bounds so narrow chains look clean.
+    gStrata.append(draftingChrome(800, 380, "Hover node for duplicates · Click to jump"));
+
     let minTreeX = Infinity;
     let maxTreeX = -Infinity;
     const depthYs = new Map();
@@ -1476,9 +1460,29 @@ export function createRecursionPlate(ctx) {
                       : "#96aec9",
           "stroke-width": onActiveEdge && !isPruned ? 2.4 : entered && !isPruned ? 1.5 : 1,
           "stroke-dasharray": !entered || isPruned || isCacheHit ? "3 3" : null,
-          opacity: isPruned ? 0.45 : 1,
+          opacity: isPruned ? 0.42 : 1,
         }),
       );
+
+      // Curved teal DP cache-reuse arcs connecting HIT nodes straight back to their computed origin!
+      if (isCacheHit && node.memoOriginId !== null) {
+        const origPos = local.coords.get(node.memoOriginId);
+        if (origPos) {
+          const arcMidX = (cPos.x + origPos.x) / 2;
+          const arcLiftY = Math.min(cPos.y, origPos.y) - 34;
+          const isMatchHover = local.hoveredKey && local.hoveredKey === node.callKey;
+          gMemoArcs.append(
+            svgEl("path", {
+              d: `M${cPos.x.toFixed(1)},${(cPos.y - nodeR).toFixed(1)} Q${arcMidX.toFixed(1)},${arcLiftY.toFixed(1)} ${origPos.x.toFixed(1)},${(origPos.y - nodeR).toFixed(1)}`,
+              fill: "none",
+              stroke: "#1d6468",
+              "stroke-opacity": isMatchHover ? 0.92 : 0.36,
+              "stroke-width": isMatchHover ? 2.1 : 1.25,
+              "stroke-dasharray": "4 3",
+            }),
+          );
+        }
+      }
     }
 
     for (const node of nodes) {
@@ -1491,12 +1495,13 @@ export function createRecursionPlate(ctx) {
       const isPruned = local.memoOverlay && node.memoState === "pruned";
       const isCacheHit = local.memoOverlay && node.memoState === "hit";
       const isRepeat = !local.memoOverlay && local.highlightRepeats && node.occurrence > 1;
+      const isHoverMatch = local.hoveredKey && local.hoveredKey === node.callKey;
 
       const g = svgEl("g", {
         transform: `translate(${pos.x.toFixed(1)},${pos.y.toFixed(1)})`,
         class: `viz-tree-node${entered ? " is-live" : " is-pending"}${isActive ? " is-active" : ""}`,
         style: "cursor:pointer",
-        opacity: isPruned ? 0.25 : 1,
+        opacity: isPruned && !isHoverMatch ? 0.25 : 1,
       });
       g.addEventListener("click", () => {
         local.playing = false;
@@ -1504,12 +1509,26 @@ export function createRecursionPlate(ctx) {
         local.cursor = node.enterEvent;
         renderStep(false);
       });
+      g.addEventListener("pointerenter", () => {
+        local.hoveredKey = node.callKey;
+        renderStep(false);
+      });
+      g.addEventListener("pointerleave", () => {
+        if (local.hoveredKey === node.callKey) {
+          local.hoveredKey = null;
+          renderStep(false);
+        }
+      });
 
-      if (isActive && !isPruned) {
+      if ((isActive && !isPruned) || isHoverMatch) {
         g.append(
           svgEl("circle", {
             r: nodeR + 6,
-            fill: ev.kind === "return" ? "rgba(29, 100, 104, 0.14)" : "rgba(53, 86, 130, 0.14)",
+            fill: isHoverMatch
+              ? "rgba(154, 103, 20, 0.16)"
+              : ev.kind === "return"
+                ? "rgba(29, 100, 104, 0.14)"
+                : "rgba(53, 86, 130, 0.14)",
             class: "viz-node-halo",
           }),
         );
@@ -1519,7 +1538,11 @@ export function createRecursionPlate(ctx) {
       let stroke = "#d6dae2";
       let textFill = "#9aa2b0";
 
-      if (isCacheHit) {
+      if (isHoverMatch) {
+        fill = "#fdf6e7";
+        stroke = "#9a6714";
+        textFill = "#6e490d";
+      } else if (isCacheHit) {
         fill = "#e7f6f5";
         stroke = "#1d6468";
         textFill = "#14494c";
@@ -1549,15 +1572,17 @@ export function createRecursionPlate(ctx) {
           cy: nodeR * 0.22 + 4.5,
           rx: nodeR * 0.96,
           ry: nodeR * 0.88,
-          fill: isCacheHit
-            ? "#cbe6e5"
-            : entered && !isPruned
-              ? isRepeat
-                ? "#e8c4c4"
-                : isActive
-                  ? "#bfd0e5"
-                  : "#dce1e8"
-              : "#f0f2f5",
+          fill: isHoverMatch
+            ? "#ecd8b0"
+            : isCacheHit
+              ? "#cbe6e5"
+              : entered && !isPruned
+                ? isRepeat
+                  ? "#e8c4c4"
+                  : isActive
+                    ? "#bfd0e5"
+                    : "#dce1e8"
+                : "#f0f2f5",
           stroke: entered && !isPruned ? stroke : "#e2e5eb",
           "stroke-width": 0.9,
         }),
@@ -1565,7 +1590,7 @@ export function createRecursionPlate(ctx) {
           r: nodeR,
           fill,
           stroke,
-          "stroke-width": isActive && !isPruned ? 2.2 : 1.4,
+          "stroke-width": isActive || isHoverMatch ? 2.2 : 1.4,
           "stroke-dasharray": isCacheHit ? "3 2" : null,
         }),
       );
@@ -1585,9 +1610,7 @@ export function createRecursionPlate(ctx) {
       );
 
       if (isCacheHit && !dense) {
-        g.append(
-          svgEl("text", { y: 11, "text-anchor": "middle", fill: "#1d6468", class: "viz-node-ret" }, ["HIT"]),
-        );
+        g.append(svgEl("text", { y: 11, "text-anchor": "middle", fill: "#1d6468", class: "viz-node-ret" }, ["HIT"]));
       } else if (returned && node.returnValue !== null && !dense && !isPruned) {
         g.append(
           svgEl("text", { y: 11, "text-anchor": "middle", fill: isRepeat ? "#9e3434" : "#1d6468", class: "viz-node-ret" }, [
@@ -1605,7 +1628,7 @@ export function createRecursionPlate(ctx) {
       gNodes.append(g);
     }
 
-    refs.svg.replaceChildren(gStrata, gEdges, gNodes, pulseLayer);
+    refs.svg.replaceChildren(gStrata, gEdges, gMemoArcs, gNodes, pulseLayer);
 
     if (animatePulse && ev && ev.parentId !== null) {
       const pPos = local.coords.get(ev.parentId);
@@ -1619,11 +1642,15 @@ export function createRecursionPlate(ctx) {
     const seenSoFar = new Set();
     let callsSoFar = 0;
     let repeatsSoFar = 0;
+    const computedCache = new Map();
     for (const node of nodes) {
       if (node.enterEvent <= local.cursor) {
         callsSoFar += 1;
         if (seenSoFar.has(node.callKey)) repeatsSoFar += 1;
         seenSoFar.add(node.callKey);
+      }
+      if (node.exitEvent <= local.cursor && !computedCache.has(node.callKey)) {
+        computedCache.set(node.callKey, node.returnValue);
       }
     }
 
@@ -1669,6 +1696,23 @@ export function createRecursionPlate(ctx) {
       }
     }
 
+    if (refs.memoDock) {
+      refs.memoDock.hidden = !local.memoOverlay;
+      if (local.memoOverlay) {
+        const entries = [...computedCache.entries()];
+        refs.memoGrid.replaceChildren(
+          ...(entries.length > 0
+            ? entries.map(([k, v]) =>
+                htmlEl("span", {
+                  class: `viz-memo-chip${local.hoveredKey === k ? " is-hot" : ""}`,
+                  text: `${k}=${v}`,
+                }),
+              )
+            : [htmlEl("span", { class: "viz-local-none", text: "empty" })]),
+        );
+      }
+    }
+
     if (refs.eventCaption && ev) {
       const node = nodes[ev.nodeId];
       refs.eventCaption.textContent =
@@ -1681,6 +1725,7 @@ export function createRecursionPlate(ctx) {
   async function loadPreset(presetId) {
     const preset = RECURSION_PRESETS.find((p) => p.id === presetId) || RECURSION_PRESETS[0];
     local.presetId = preset.id;
+    local.hoveredKey = null;
     const token = ++local.loadToken;
     stopTimers();
 
@@ -1699,6 +1744,29 @@ export function createRecursionPlate(ctx) {
     if (local.playing) scheduleNext();
   }
 
+  function togglePlay() {
+    if (!local.tree) return;
+    if (local.playing) {
+      local.playing = false;
+      stopTimers();
+      syncControls();
+    } else {
+      if (local.cursor >= local.tree.events.length - 1) local.cursor = 0;
+      local.playing = true;
+      renderStep(false);
+      scheduleNext();
+      syncControls();
+    }
+  }
+
+  function stepBy(delta) {
+    if (!local.tree) return;
+    local.playing = false;
+    stopTimers();
+    local.cursor = Math.max(0, Math.min(local.tree.events.length - 1, local.cursor + delta));
+    renderStep(delta > 0);
+  }
+
   function mount(root) {
     const presetBar = htmlEl(
       "div",
@@ -1714,51 +1782,9 @@ export function createRecursionPlate(ctx) {
       ),
     );
 
-    const playBtn = htmlEl("button", {
-      type: "button",
-      class: "viz-btn primary",
-      text: "Pause",
-      onClick: () => {
-        if (!local.tree) return;
-        if (local.playing) {
-          local.playing = false;
-          stopTimers();
-          syncControls();
-        } else {
-          if (local.cursor >= local.tree.events.length - 1) local.cursor = 0;
-          local.playing = true;
-          renderStep(false);
-          scheduleNext();
-          syncControls();
-        }
-      },
-    });
-
-    const stepBack = htmlEl("button", {
-      type: "button",
-      class: "viz-btn",
-      text: "Prev",
-      onClick: () => {
-        if (!local.tree) return;
-        local.playing = false;
-        stopTimers();
-        local.cursor = Math.max(0, local.cursor - 1);
-        renderStep(false);
-      },
-    });
-
-    const stepFwd = htmlEl("button", {
-      type: "button",
-      class: "viz-btn",
-      text: "Step",
-      onClick: () => {
-        if (!local.tree) return;
-        local.playing = false;
-        stopTimers();
-        local.cursor = Math.min(local.tree.events.length - 1, local.cursor + 1);
-        renderStep(true);
-      },
-    });
+    const playBtn = htmlEl("button", { type: "button", class: "viz-btn primary", text: "Pause", onClick: togglePlay });
+    const stepBack = htmlEl("button", { type: "button", class: "viz-btn", text: "Prev", onClick: () => stepBy(-1) });
+    const stepFwd = htmlEl("button", { type: "button", class: "viz-btn", text: "Step", onClick: () => stepBy(1) });
 
     const speedSeg = makeSegmented(
       [
@@ -1810,6 +1836,11 @@ export function createRecursionPlate(ctx) {
 
     const stats = htmlEl("div", { class: "viz-stat-strip" });
     const stackList = htmlEl("ol", { class: "viz-stack-list" });
+    const memoGrid = htmlEl("div", { class: "viz-memo-grid" });
+    const memoDock = htmlEl("div", { class: "viz-memo-dock", hidden: !local.memoOverlay }, [
+      htmlEl("h3", { class: "viz-rail-title", text: "DP Memo Table" }),
+      memoGrid,
+    ]);
     const eventCaption = htmlEl("p", { class: "viz-event-caption", text: "Tracing..." });
 
     const toolbar = htmlEl("div", { class: "viz-toolbar" }, [
@@ -1839,10 +1870,11 @@ export function createRecursionPlate(ctx) {
       htmlEl("aside", { class: "viz-side-rail" }, [
         htmlEl("h3", { class: "viz-rail-title", text: "Call Stack" }),
         stackList,
+        memoDock,
       ]),
     ]);
 
-    refs = { svg, playBtn, scrubber, stats, stackList, eventCaption, presetBar };
+    refs = { svg, playBtn, scrubber, stats, stackList, memoDock, memoGrid, eventCaption, presetBar };
     root.replaceChildren(htmlEl("div", { class: "viz-card" }, [toolbar, stats, layout, transport]));
     loadPreset(local.presetId);
   }
@@ -1855,11 +1887,16 @@ export function createRecursionPlate(ctx) {
       local.loadToken += 1;
       stopTimers();
     },
+    togglePlay,
+    stepBy,
+    reset() {
+      loadPreset(local.presetId);
+    },
   };
 }
 
 /* ========================================================================== */
-/* Plate 07: Euclid GCD & Binary Search (muninn.wasm)                         */
+/* Plate 07: Orbitable Euclid GCD + Golden Spiral + Binary Search (muninn.wasm)*/
 /* ========================================================================== */
 
 const EUCLID_PRESETS = [
@@ -1954,11 +1991,13 @@ function buildEuclidGeometry(a, b, phases, viewW, viewH) {
 }
 
 export function createEuclidPlate(ctx) {
+  const cam = createIsoCamera({ cx: 440, cy: 196, yaw: Math.PI / 4, pitch: 0.54, scale: 1 });
   const local = {
-    subMode: "euclid", // "euclid" | "bsearch"
+    subMode: "euclid",
     a: 1071,
     b: 462,
     viewMode: "iso",
+    showSpiral: true,
     phases: [],
     totalSteps: 0,
     gcd: 0,
@@ -1967,11 +2006,15 @@ export function createEuclidPlate(ctx) {
     playing: true,
     timerId: null,
     loadToken: 0,
-    // Binary search state
+    detachOrbit: null,
+    // Binary search state + 60fps collapse transition
     bsCount: 16,
-    bsTarget: 35, // idx 11 => 11*3+2 = 35
+    bsTarget: 35,
     bsFrames: [],
     bsCursor: 0,
+    bsPrevFrame: null,
+    bsAnimT: 1,
+    bsRaf: null,
     bsFound: -1,
     bsSteps: 0,
   };
@@ -1983,19 +2026,49 @@ export function createEuclidPlate(ctx) {
       clearTimeout(local.timerId);
       local.timerId = null;
     }
+    if (local.bsRaf) {
+      cancelAnimationFrame(local.bsRaf);
+      local.bsRaf = null;
+    }
+  }
+
+  function animateBSearchStep(prevFrame) {
+    if (local.bsRaf) cancelAnimationFrame(local.bsRaf);
+    if (prefersReducedMotion() || !prevFrame) {
+      local.bsPrevFrame = null;
+      local.bsAnimT = 1;
+      renderBSearch();
+      return;
+    }
+    local.bsPrevFrame = prevFrame;
+    local.bsAnimT = 0;
+    const dur = 420;
+    const t0 = performance.now();
+    const tick = (now) => {
+      local.bsAnimT = Math.min(1, (now - t0) / dur);
+      renderBSearch();
+      if (local.bsAnimT < 1) local.bsRaf = requestAnimationFrame(tick);
+      else {
+        local.bsPrevFrame = null;
+        local.bsRaf = null;
+      }
+    };
+    local.bsRaf = requestAnimationFrame(tick);
   }
 
   function scheduleNext() {
-    stopTimer();
+    if (local.timerId) clearTimeout(local.timerId);
     if (!local.playing) return;
     if (local.subMode === "euclid") {
       if (!local.geom || local.shownSquares >= local.geom.squares.length) {
         local.playing = false;
         syncControls();
+        vizAudio.chord([0, 2, 4], 0.036, 0.28);
         return;
       }
       local.timerId = setTimeout(() => {
         local.shownSquares += 1;
+        vizAudio.tone(1 - local.shownSquares / Math.max(1, local.geom.squares.length), { dur: 0.14 });
         renderActive();
         scheduleNext();
       }, 620);
@@ -2006,10 +2079,14 @@ export function createEuclidPlate(ctx) {
         return;
       }
       local.timerId = setTimeout(() => {
+        const prev = local.bsFrames[local.bsCursor];
         local.bsCursor += 1;
-        renderActive();
+        const cur = local.bsFrames[local.bsCursor];
+        if (cur && cur.val === local.bsTarget) vizAudio.chord([0, 4, 7], 0.04, 0.3);
+        else vizAudio.tone(cur ? cur.mid / Math.max(1, local.bsCount) : 0.5, { dur: 0.12 });
+        animateBSearchStep(prev);
         scheduleNext();
-      }, 780);
+      }, 820);
     }
   }
 
@@ -2056,81 +2133,61 @@ export function createEuclidPlate(ctx) {
     const g = svgEl("g");
 
     if (local.viewMode === "iso") {
-      // Auto-fit isometric tray + max block height cleanly inside 880x360 so nothing clips or hides labels.
+      g.append(draftingChrome(880, 360, "Drag to orbit 3D · Dbl-click reset · Click slab to jump"));
       const maxLog = Math.max(1, Math.log2(Math.max(local.a, local.b) + 1));
       const aspect = outer.h / Math.max(1, outer.w);
-      const cos30 = 0.866;
-      const sin30 = 0.45;
       const maxBlockH = 44;
       const trayDepth = 10;
 
-      // Choose isoW so both horizontal (isoW+isoH)*cos30 and vertical (isoW+isoH)*sin30 + maxBlockH fit nicely.
-      const availW = 720;
-      const availH = 240;
-      const sumLimitW = availW / cos30;
-      const sumLimitH = availH / sin30;
-      const isoSum = Math.min(sumLimitW, sumLimitH);
+      // Auto-fit into centered world coordinates for full 360° orbitability
+      const isoSum = 530;
       const isoW = isoSum / (1 + aspect);
       const isoH = isoW * aspect;
 
-      const cx = 440;
-      // Shift center down slightly so extruded height (maxBlockH) stays inside top padding,
-      // while front-bottom dimension labels stay comfortably above y=350.
-      const cy = 196;
-      const normX = (px) => ((px - outer.x) / Math.max(1, outer.w) - 0.5) * isoW;
-      const normY = (py) => ((py - outer.y) / Math.max(1, outer.h) - 0.5) * isoH;
-      const proj = (px, py, z = 0) => {
-        const u = normX(px);
-        const v = normY(py);
-        return { x: cx + (u - v) * cos30, y: cy + (u + v) * sin30 - z };
-      };
+      const worldX = (px) => ((px - outer.x) / Math.max(1, outer.w) - 0.5) * isoW;
+      const worldY = (py) => ((py - outer.y) / Math.max(1, outer.h) - 0.5) * isoH;
+      const proj = (px, py, z = 0) => cam.proj(worldX(px), worldY(py), z);
+      const depthOf = (px, py, z = 0) => cam.depth(worldX(px), worldY(py), z);
 
-      const t00 = proj(outer.x, outer.y, 0);
-      const t10 = proj(outer.x + outer.w, outer.y, 0);
-      const t11 = proj(outer.x + outer.w, outer.y + outer.h, 0);
-      const t01 = proj(outer.x, outer.y + outer.h, 0);
-
+      // 3D tray plinth
       g.append(
-        svgEl("polygon", {
-          points: `${t00.x},${t00.y} ${t10.x},${t10.y} ${t11.x},${t11.y} ${t01.x},${t01.y}`,
-          fill: "#f8f8f6",
-          stroke: "#cfd5de",
-          "stroke-width": 1.3,
-        }),
-        svgEl("polygon", {
-          points: `${t01.x},${t01.y} ${t11.x},${t11.y} ${t11.x},${t11.y + trayDepth} ${t01.x},${t01.y + trayDepth}`,
-          fill: "#ebedf1",
-          stroke: "#c9cfd9",
-          "stroke-width": 1,
-        }),
-        svgEl("polygon", {
-          points: `${t11.x},${t11.y} ${t10.x},${t10.y} ${t10.x},${t10.y + trayDepth} ${t11.x},${t11.y + trayDepth}`,
-          fill: "#dfe3ea",
-          stroke: "#c2c9d4",
-          "stroke-width": 1,
-        }),
+        isoBox3D(
+          proj,
+          outer.x,
+          outer.y,
+          outer.x + outer.w,
+          outer.y + outer.h,
+          -trayDepth,
+          0,
+          { top: "#f8f8f6", left: "#ebedf1", right: "#dfe3ea", stroke: "#c9cfd9" },
+          { strokeWidth: 1.15 },
+        ),
       );
 
-      // Anchor dimension labels cleanly along the TWO FRONT LOWER EDGES (below plinth lip)
-      // so tall extruded blocks rising upward can NEVER occlude them!
-      const frontLeftMidX = (t01.x + t11.x) / 2;
-      const frontLeftMidY = (t01.y + t11.y) / 2 + trayDepth + 18;
-      const frontRightMidX = (t11.x + t10.x) / 2;
-      const frontRightMidY = (t11.y + t10.y) / 2 + trayDepth + 18;
-
+      // Dynamic dimension labels pinned slightly outside tray bottom edges
+      const t10 = proj(outer.x + outer.w, outer.y, -trayDepth);
+      const t11 = proj(outer.x + outer.w, outer.y + outer.h, -trayDepth);
+      const t01 = proj(outer.x, outer.y + outer.h, -trayDepth);
       g.append(
-        svgEl("text", { x: frontLeftMidX - 10, y: frontLeftMidY, class: "viz-dim-label", "text-anchor": "end" }, [
+        svgEl("text", { x: (t01.x + t11.x) / 2 - 12, y: (t01.y + t11.y) / 2 + 16, class: "viz-dim-label", "text-anchor": "end" }, [
           `a = ${Math.max(local.a, local.b)}`,
         ]),
-        svgEl("text", { x: frontRightMidX + 10, y: frontRightMidY, class: "viz-dim-label", "text-anchor": "start" }, [
+        svgEl("text", { x: (t11.x + t10.x) / 2 + 12, y: (t11.y + t10.y) / 2 + 16, class: "viz-dim-label", "text-anchor": "start" }, [
           `b = ${Math.min(local.a, local.b)}`,
         ]),
       );
 
+      // Dynamic painter's depth-sort for ANY camera yaw!
       const visibleTiles = squares
         .slice(0, local.shownSquares)
-        .map((sq, origIdx) => ({ sq, origIdx }))
-        .sort((m, n) => m.sq.x + m.sq.y - (n.sq.x + n.sq.y));
+        .map((sq, origIdx) => {
+          const sqW = sq.w ?? sq.size;
+          const sqH = sq.h ?? sq.size;
+          return { sq, origIdx, d: depthOf(sq.x + sqW / 2, sq.y + sqH / 2, 0) };
+        })
+        .sort((m, n) => m.d - n.d);
+
+      const spiralPts = [];
 
       for (const { sq, origIdx } of visibleTiles) {
         const isNewest = origIdx === local.shownSquares - 1;
@@ -2147,7 +2204,7 @@ export function createEuclidPlate(ctx) {
         const y1 = sq.y + sqH - inset;
         const h3d = 10 + (Math.log2(sq.sideVal + 1) / maxLog) * (maxBlockH - 10);
 
-        const slab = isoSlab(
+        const slab = isoBox3D(
           proj,
           x0,
           y0,
@@ -2167,6 +2224,8 @@ export function createEuclidPlate(ctx) {
         });
 
         const topCenter = proj((x0 + x1) / 2, (y0 + y1) / 2, h3d);
+        spiralPts.push({ origIdx, pt: proj((x0 + x1) / 2, (y0 + y1) / 2, h3d + 3) });
+
         if (Math.min(sqW, sqH) >= 34 || (sq.count > 1 && sqW >= 64)) {
           const textLabel =
             sq.count > 1
@@ -2183,12 +2242,38 @@ export function createEuclidPlate(ctx) {
                 "text-anchor": "middle",
                 fill: style.text,
                 class: Math.min(sqW, sqH) >= 72 ? "viz-tile-label" : "viz-tile-label-sm",
+                "pointer-events": "none",
               },
               [textLabel],
             ),
           );
         }
         g.append(slab);
+      }
+
+      // Architectural Euclidean / Golden Spiral spline floating across block tops
+      if (local.showSpiral && spiralPts.length >= 2) {
+        spiralPts.sort((a, b) => a.origIdx - b.origIdx);
+        let d = `M${spiralPts[0].pt.x.toFixed(1)},${spiralPts[0].pt.y.toFixed(1)}`;
+        for (let i = 1; i < spiralPts.length; i += 1) {
+          const prev = spiralPts[i - 1].pt;
+          const cur = spiralPts[i].pt;
+          const mx = (prev.x + cur.x) / 2;
+          const my = (prev.y + cur.y) / 2 - 12;
+          d += ` Q${mx.toFixed(1)},${my.toFixed(1)} ${cur.x.toFixed(1)},${cur.y.toFixed(1)}`;
+        }
+        g.append(
+          svgEl("path", {
+            d,
+            fill: "none",
+            stroke: "#9a6714",
+            "stroke-width": 1.8,
+            "stroke-linecap": "round",
+            "stroke-dasharray": "5 3",
+            opacity: 0.78,
+            "pointer-events": "none",
+          }),
+        );
       }
 
       if (!isComplete && squares[local.shownSquares]) {
@@ -2212,6 +2297,7 @@ export function createEuclidPlate(ctx) {
       }
     } else {
       g.append(
+        draftingChrome(880, 360, "Click any square to jump to its division"),
         svgEl("rect", { x: outer.x, y: outer.y, width: outer.w, height: outer.h, fill: "#fcfcfb", stroke: "#cdd2da", "stroke-width": 1.5 }),
         svgEl("text", { x: outer.x + outer.w / 2, y: outer.y - 10, class: "viz-dim-label", "text-anchor": "middle" }, [
           String(Math.max(local.a, local.b)),
@@ -2340,73 +2426,113 @@ export function createEuclidPlate(ctx) {
   function renderBSearch() {
     if (!refs.svg) return;
     const frame = local.bsFrames[local.bsCursor] || { lo: 0, mid: -1, hi: local.bsCount - 1, val: 0 };
+    const prevF = local.bsPrevFrame || frame;
+    const animT = easeInOutCubic(local.bsAnimT);
     const n = local.bsCount;
     const isLast = local.bsCursor >= local.bsFrames.length - 1;
     const hit = frame.val === local.bsTarget;
 
     const g = svgEl("g");
-    // Tilted isometric floor deck
-    const startX = 94;
-    const endX = 786;
+    g.append(draftingChrome(880, 360, "Click any block to search in muninn.wasm"));
+
+    const startX = 88;
+    const endX = 792;
     const startY = 236;
     const endY = 278;
 
     g.append(
       svgEl("polygon", {
-        points: `68,216 812,258 794,302 50,260`,
+        points: `62,216 818,258 800,302 44,260`,
         fill: "#f7f7f5",
         stroke: "#dce0e6",
         "stroke-width": 1.1,
       }),
       svgEl("polygon", {
-        points: `50,260 794,302 794,310 50,268`,
+        points: `44,260 800,302 800,310 44,268`,
         fill: "#e5e8ee",
         stroke: "#cdd3dc",
         "stroke-width": 0.9,
       }),
     );
 
-    const rx = n > 20 ? 9 : 16;
-    const ry = n > 20 ? 5 : 8.5;
+    const rx = n > 24 ? 7 : n > 16 ? 9 : 16;
+    const ry = n > 24 ? 4 : n > 16 ? 5 : 8.5;
+    const posOf = (idx) => {
+      const t = n <= 1 ? 0.5 : idx / (n - 1);
+      return { cx: startX + t * (endX - startX), baseY: startY + t * (endY - startY) };
+    };
+
+    // Animated floating 3D caliper bracket [lo .. hi] gliding smoothly inward!
+    const calLo = lerp(prevF.lo, frame.lo, animT);
+    const calHi = lerp(prevF.hi, frame.hi, animT);
+    const pLo = posOf(calLo);
+    const pHi = posOf(calHi);
+    const calY = 66;
+    g.append(
+      svgEl("path", {
+        d: `M${pLo.cx.toFixed(1)},${calY + 12} L${pLo.cx.toFixed(1)},${calY} L${pHi.cx.toFixed(1)},${calY} L${pHi.cx.toFixed(1)},${calY + 12}`,
+        fill: "none",
+        stroke: hit ? "#1d6468" : "#355682",
+        "stroke-width": 1.7,
+        "stroke-linecap": "round",
+      }),
+    );
+
+    // Laser drop pin onto animated mid index
+    if (frame.mid >= 0) {
+      const calMid = prevF.mid >= 0 ? lerp(prevF.mid, frame.mid, animT) : frame.mid;
+      const pMid = posOf(calMid);
+      const midH = 14 + ((calMid + 1) / n) * 140;
+      g.append(
+        svgEl("line", {
+          x1: pMid.cx,
+          y1: calY,
+          x2: pMid.cx,
+          y2: pMid.baseY - midH - ry - 18,
+          stroke: hit ? "#1d6468" : "#355682",
+          "stroke-width": 1.3,
+          "stroke-dasharray": "3 3",
+        }),
+      );
+    }
 
     for (let i = 0; i < n; i += 1) {
       const val = i * 3 + 2;
-      const t = n <= 1 ? 0.5 : i / (n - 1);
-      const cx = startX + t * (endX - startX);
-      const baseY = startY + t * (endY - startY);
+      const { cx, baseY } = posOf(i);
       const inRange = i >= frame.lo && i <= frame.hi;
+      const wasInRange = i >= prevF.lo && i <= prevF.hi;
       const isMid = i === frame.mid;
       const isTarget = val === local.bsTarget;
 
-      let colors = { top: "#eef0f4", left: "#e2e6ec", right: "#d3d8e2", stroke: "#b7bfcc", text: "#8891a0" };
-      let h = 14 + ((i + 1) / n) * 145;
+      const fullH = 14 + ((i + 1) / n) * 140;
+      const hFrom = wasInRange ? fullH : 8;
+      const hTo = inRange ? fullH : 8;
+      const h = lerp(hFrom, hTo, animT);
 
+      let colors = { top: "#ffffff", left: "#f1f3f6", right: "#e0e4ec", stroke: "#8993a0", text: "#303640" };
       if (!inRange) {
-        h = 8;
         colors = { top: "#f3f4f6", left: "#eaecf0", right: "#dfe2e8", stroke: "#d4d8e0", text: "#b0b7c3" };
       } else if (isMid && hit) {
         colors = { top: "#e2f5f4", left: "#c2e7e5", right: "#9cd4d1", stroke: "#1d6468", text: "#14494c" };
       } else if (isMid) {
         colors = { top: "#eef3f9", left: "#d5e3f3", right: "#b4cbe6", stroke: "#355682", text: "#1f3756" };
-      } else {
-        colors = { top: "#ffffff", left: "#f1f3f6", right: "#e0e4ec", stroke: "#8993a0", text: "#303640" };
       }
 
       const prism = isoPrism(cx, baseY, rx, ry, h, colors, {
-        strokeWidth: isMid ? 1.8 : 1.05,
-        className: isMid ? "viz-iso-drop" : null,
+        lift: isMid ? 8 : 0,
+        shadow: isMid,
+        strokeWidth: isMid ? 1.8 : 1.0,
       });
       prism.style.cursor = "pointer";
       prism.addEventListener("click", () => runBSearch(val));
 
-      // Top value label (always readable when n<=16, or on mid/lo/hi/target when n=24)
       if (n <= 16 || isMid || i === frame.lo || i === frame.hi || isTarget) {
         prism.append(
           svgEl(
             "text",
             {
               x: cx.toFixed(1),
-              y: (baseY - h - ry - 5).toFixed(1),
+              y: (baseY - h - (isMid ? 8 : 0) - ry - 5).toFixed(1),
               "text-anchor": "middle",
               fill: isMid ? colors.stroke : inRange ? "#525a67" : "#b8bec9",
               class: "viz-iso-bar-num",
@@ -2416,7 +2542,6 @@ export function createEuclidPlate(ctx) {
         );
       }
 
-      // Pointer tags below deck for lo / mid / hi
       const tags = [];
       if (i === frame.lo) tags.push("lo");
       if (i === frame.mid) tags.push("mid");
@@ -2441,7 +2566,6 @@ export function createEuclidPlate(ctx) {
       g.append(prism);
     }
 
-    // Target indicator pill top-left
     g.append(
       svgEl("rect", { x: 24, y: 18, width: 112, height: 24, rx: 5, fill: "#17191e" }),
       svgEl("text", { x: 80, y: 34, fill: "#ffffff", "text-anchor": "middle", class: "viz-crosshair-badge" }, [
@@ -2462,8 +2586,9 @@ export function createEuclidPlate(ctx) {
               onClick: () => {
                 local.playing = false;
                 stopTimer();
+                const prev = local.bsFrames[local.bsCursor];
                 local.bsCursor = idx;
-                renderBSearch();
+                animateBSearchStep(prev);
               },
             },
             [
@@ -2556,6 +2681,8 @@ export function createEuclidPlate(ctx) {
     local.bsFrames = frames;
     local.bsFound = Number(res.value);
     local.bsSteps = res.steps || 0;
+    local.bsPrevFrame = null;
+    local.bsAnimT = 1;
     local.bsCursor = prefersReducedMotion() ? Math.max(0, frames.length - 1) : 0;
     local.playing = !prefersReducedMotion() && frames.length > 1;
     renderBSearch();
@@ -2590,6 +2717,16 @@ export function createEuclidPlate(ctx) {
           }),
         ),
       );
+      const spiralBtn = htmlEl("button", {
+        type: "button",
+        class: `viz-btn${local.showSpiral ? " primary" : ""}`,
+        text: "Spiral",
+        onClick: () => {
+          local.showSpiral = !local.showSpiral;
+          spiralBtn.classList.toggle("primary", local.showSpiral);
+          renderEuclid();
+        },
+      });
       const inputA = htmlEl("input", {
         type: "number",
         class: "viz-num-input",
@@ -2615,7 +2752,7 @@ export function createEuclidPlate(ctx) {
       refs.inputB = inputB;
 
       refs.subControls.replaceChildren(
-        htmlEl("div", { class: "viz-toolbar-group" }, [viewSeg, presetBar]),
+        htmlEl("div", { class: "viz-toolbar-group" }, [viewSeg, presetBar, spiralBtn]),
         htmlEl("div", { class: "viz-toolbar-group" }, [
           htmlEl("span", { class: "viz-toolbar-label", text: "a, b" }),
           inputA,
@@ -2637,6 +2774,7 @@ export function createEuclidPlate(ctx) {
         [
           { id: "16", label: "n=16" },
           { id: "24", label: "n=24" },
+          { id: "32", label: "n=32" },
         ],
         () => String(local.bsCount),
         (v) => {
@@ -2677,6 +2815,36 @@ export function createEuclidPlate(ctx) {
     }
   }
 
+  function togglePlay() {
+    if (local.playing) {
+      local.playing = false;
+      stopTimer();
+      syncControls();
+    } else {
+      if (local.subMode === "euclid") {
+        if (local.geom && local.shownSquares >= local.geom.squares.length) local.shownSquares = 0;
+      } else if (local.bsCursor >= local.bsFrames.length - 1) {
+        local.bsCursor = 0;
+      }
+      local.playing = true;
+      renderActive();
+      scheduleNext();
+    }
+  }
+
+  function stepBy(delta) {
+    local.playing = false;
+    stopTimer();
+    if (local.subMode === "euclid" && local.geom) {
+      local.shownSquares = Math.max(0, Math.min(local.geom.squares.length, local.shownSquares + delta));
+      renderEuclid();
+    } else {
+      const prev = local.bsFrames[local.bsCursor];
+      local.bsCursor = Math.max(0, Math.min(Math.max(0, local.bsFrames.length - 1), local.bsCursor + delta));
+      animateBSearchStep(prev);
+    }
+  }
+
   function mount(root) {
     const modeSeg = makeSegmented(
       [
@@ -2693,45 +2861,8 @@ export function createEuclidPlate(ctx) {
     );
 
     const subControls = htmlEl("div", { class: "viz-subbar" });
-
-    const playBtn = htmlEl("button", {
-      type: "button",
-      class: "viz-btn primary",
-      text: "Pause",
-      onClick: () => {
-        if (local.playing) {
-          local.playing = false;
-          stopTimer();
-          syncControls();
-        } else {
-          if (local.subMode === "euclid") {
-            if (local.geom && local.shownSquares >= local.geom.squares.length) local.shownSquares = 0;
-          } else if (local.bsCursor >= local.bsFrames.length - 1) {
-            local.bsCursor = 0;
-          }
-          local.playing = true;
-          renderActive();
-          scheduleNext();
-        }
-      },
-    });
-
-    const stepBtn = htmlEl("button", {
-      type: "button",
-      class: "viz-btn",
-      text: "Step",
-      onClick: () => {
-        local.playing = false;
-        stopTimer();
-        if (local.subMode === "euclid" && local.geom) {
-          local.shownSquares = Math.min(local.geom.squares.length, local.shownSquares + 1);
-        } else {
-          local.bsCursor = Math.min(Math.max(0, local.bsFrames.length - 1), local.bsCursor + 1);
-        }
-        renderActive();
-      },
-    });
-
+    const playBtn = htmlEl("button", { type: "button", class: "viz-btn primary", text: "Pause", onClick: togglePlay });
+    const stepBtn = htmlEl("button", { type: "button", class: "viz-btn", text: "Step", onClick: () => stepBy(1) });
     const scrubber = htmlEl("input", {
       type: "range",
       class: "viz-scrubber",
@@ -2743,17 +2874,29 @@ export function createEuclidPlate(ctx) {
         local.playing = false;
         stopTimer();
         const val = Number(e.target.value);
-        if (local.subMode === "euclid") local.shownSquares = val;
-        else local.bsCursor = val;
-        renderActive();
+        if (local.subMode === "euclid") {
+          local.shownSquares = val;
+          renderEuclid();
+        } else {
+          local.bsPrevFrame = null;
+          local.bsAnimT = 1;
+          local.bsCursor = val;
+          renderBSearch();
+        }
       },
     });
 
     const svg = svgEl("svg", {
-      class: "viz-svg",
+      class: "viz-svg viz-orbitable",
       viewBox: "0 0 880 360",
       role: "img",
       "aria-label": "Euclid GCD and Binary Search isometric visualizer",
+    });
+
+    local.detachOrbit = attachOrbitDrag(svg, cam, renderEuclid, {
+      enabled: () => local.subMode === "euclid" && local.viewMode === "iso",
+      minPitch: 0.25,
+      maxPitch: 1.05,
     });
 
     const stats = htmlEl("div", { class: "viz-stat-strip" });
@@ -2767,11 +2910,8 @@ export function createEuclidPlate(ctx) {
           class: "viz-btn",
           text: "Playground ↗",
           onClick: () => {
-            if (local.subMode === "euclid") {
-              ctx.openInPlayground(makeEuclidSource(local.a, local.b), "euclid.mun");
-            } else {
-              ctx.openInPlayground(makeBSearchSource(local.bsCount, local.bsTarget), "bsearch.mun");
-            }
+            if (local.subMode === "euclid") ctx.openInPlayground(makeEuclidSource(local.a, local.b), "euclid.mun");
+            else ctx.openInPlayground(makeBSearchSource(local.bsCount, local.bsTarget), "bsearch.mun");
           },
         }),
       ]),
@@ -2805,12 +2945,20 @@ export function createEuclidPlate(ctx) {
     unmount() {
       local.loadToken += 1;
       stopTimer();
+      if (local.detachOrbit) local.detachOrbit();
+    },
+    togglePlay,
+    stepBy,
+    reset() {
+      cam.reset();
+      if (local.subMode === "euclid") runPair(local.a, local.b);
+      else runBSearch(local.bsTarget);
     },
   };
 }
 
 /* ========================================================================== */
-/* Plate 08: VM & Tensors (muninn.wasm)                                       */
+/* Plate 08: VM & Orbitable 3D Tensor Dot-Product Beams (muninn.wasm)         */
 /* ========================================================================== */
 
 const STACK_PRESETS = [
@@ -2925,13 +3073,14 @@ function consumedCountForOp(next) {
 }
 
 export function createMachinePlate(ctx) {
+  const tensorCam = createIsoCamera({ cx: 0, cy: 0, yaw: Math.PI / 4, pitch: 0.54, scale: 1 });
   const local = {
     subMode: "stack",
     stackPreset: "record",
     customSource: STACK_PRESETS[0].source,
     stackDrawerOpen: false,
     tensorPreset: "broadcast-2x3",
-    tensorView: "grid", // "grid" | "iso"
+    tensorView: "grid",
     tensorVals: { base: 1.5, bias: 0.5, weight: 2.0 },
     trace: null,
     cursor: 0,
@@ -2941,6 +3090,7 @@ export function createMachinePlate(ctx) {
     tensorRun: null,
     tensorPhase: 0,
     tensorTotalPhases: 0,
+    detachTensorOrbit: null,
   };
 
   let refs = {};
@@ -2962,9 +3112,14 @@ export function createMachinePlate(ctx) {
     }
     local.timerId = setTimeout(() => {
       local.cursor += 1;
+      const snap = local.trace.snapshots[local.cursor];
+      if (snap) {
+        const depthNorm = Math.min(1, (snap.operands || []).length / 6);
+        vizAudio.tone(0.2 + depthNorm * 0.65, { type: "triangle", dur: 0.09, gain: 0.032 });
+      }
       renderStackStep();
       scheduleStack();
-    }, 880);
+    }, 860);
   }
 
   function syncStackControls() {
@@ -3014,7 +3169,9 @@ export function createMachinePlate(ctx) {
         "aria-label": `LIFO operand stack with ${ops.length} slots`,
       });
 
+      // Base isometric plinth + subtle contact shadow
       svg.append(
+        svgEl("ellipse", { cx: 160, cy: 254, rx: 94, ry: 22, fill: "#17191e", "fill-opacity": 0.05 }),
         svgEl("polygon", { points: "72,242 160,262 248,242 160,222", fill: "#f1f2f4", stroke: "#cbd1da", "stroke-width": 1.2 }),
         svgEl("polygon", { points: "72,242 160,262 160,269 72,249", fill: "#e3e6ec", stroke: "#c4cbd5", "stroke-width": 1 }),
         svgEl("polygon", { points: "160,262 248,242 248,249 160,269", fill: "#d5dae2", stroke: "#bcc4d0", "stroke-width": 1 }),
@@ -3048,67 +3205,28 @@ export function createMachinePlate(ctx) {
           const kind = classifyOperand(val);
           const cy = 222 - localIdx * stepY;
 
-          let topFill = "#ffffff";
-          let leftFill = "#f5f6f8";
-          let rightFill = "#e6e9ef";
-          let strokeCol = "#8993a0";
-
+          let colors = { top: "#ffffff", left: "#f5f6f8", right: "#e6e9ef", stroke: "#8993a0", text: "#17191e" };
           if (willConsume) {
-            topFill = "#fdf6e7";
-            leftFill = "#f6e7c6";
-            rightFill = "#ebd4a2";
-            strokeCol = "#b87e1e";
+            colors = { top: "#fdf6e7", left: "#f6e7c6", right: "#ebd4a2", stroke: "#b87e1e", text: "#17191e" };
           } else if (isNew) {
-            topFill = "#eef3f9";
-            leftFill = "#dce7f5";
-            rightFill = "#c1d4ec";
-            strokeCol = "#355682";
+            colors = { top: "#eef3f9", left: "#dce7f5", right: "#c1d4ec", stroke: "#355682", text: "#17191e" };
           } else if (kind === "record") {
-            topFill = "#edf6f6";
-            leftFill = "#d8ecec";
-            rightFill = "#badbdb";
-            strokeCol = "#1d6468";
+            colors = { top: "#edf6f6", left: "#d8ecec", right: "#badbdb", stroke: "#1d6468", text: "#17191e" };
           } else if (kind === "fn") {
-            topFill = "#f3f0fa";
-            leftFill = "#e3dcf3";
-            rightFill = "#cfc3e9";
-            strokeCol = "#5b4b8a";
+            colors = { top: "#f3f0fa", left: "#e3dcf3", right: "#cfc3e9", stroke: "#5b4b8a", text: "#17191e" };
           }
 
-          const wg = svgEl("g", { class: isNew ? "viz-iso-drop" : "" });
-          const halfH = 16;
-          const thick = 7;
+          const wg = isoPrism(160, cy + 7, 76, 16, 7, colors, {
+            shadow: true,
+            strokeWidth: isNew || willConsume ? 1.45 : 1.05,
+            label: val.length > 15 ? `${val.slice(0, 14)}…` : val,
+            className: isNew ? "viz-iso-drop" : null,
+          });
           wg.append(
-            svgEl("polygon", {
-              points: `84,${cy} 160,${cy + halfH} 160,${cy + halfH + thick} 84,${cy + thick}`,
-              fill: leftFill,
-              stroke: strokeCol,
-              "stroke-width": 1.05,
-              "stroke-linejoin": "round",
-            }),
-            svgEl("polygon", {
-              points: `160,${cy + halfH} 236,${cy} 236,${cy + thick} 160,${cy + halfH + thick}`,
-              fill: rightFill,
-              stroke: strokeCol,
-              "stroke-width": 1.05,
-              "stroke-linejoin": "round",
-            }),
-            svgEl("polygon", {
-              points: `84,${cy} 160,${cy - halfH} 236,${cy} 160,${cy + halfH}`,
-              fill: topFill,
-              stroke: strokeCol,
-              "stroke-width": isNew || willConsume ? 1.45 : 1.05,
-              "stroke-linejoin": "round",
-            }),
-            svgEl(
-              "text",
-              { x: 160, y: cy + 3.5, "text-anchor": "middle", fill: "#17191e", class: "viz-iso-wafer-val" },
-              [val.length > 15 ? `${val.slice(0, 14)}…` : val],
-            ),
             svgEl("line", { x1: 58, y1: cy + 2, x2: 81, y2: cy + 2, stroke: "#cdd2da", "stroke-dasharray": "2 2" }),
             svgEl("text", { x: 52, y: cy + 5, "text-anchor": "end", class: "viz-axis-label", fill: "#7f8794" }, [`#${idx}`]),
             svgEl("line", { x1: 239, y1: cy + 2, x2: 262, y2: cy + 2, stroke: "#cdd2da", "stroke-dasharray": "2 2" }),
-            svgEl("text", { x: 268, y: cy + 5, class: "viz-axis-label", fill: strokeCol }, [kind]),
+            svgEl("text", { x: 268, y: cy + 5, class: "viz-axis-label", fill: colors.stroke }, [kind]),
           );
           svg.append(wg);
         });
@@ -3194,6 +3312,7 @@ export function createMachinePlate(ctx) {
     }
     local.timerId = setTimeout(() => {
       local.tensorPhase += 1;
+      vizAudio.tone(0.25 + (local.tensorPhase / Math.max(1, local.tensorTotalPhases)) * 0.6, { dur: 0.14 });
       renderTensorStage();
       scheduleTensor();
     }, 1350);
@@ -3244,6 +3363,11 @@ export function createMachinePlate(ctx) {
   }
 
   function renderIsoTensorSvg(run) {
+    if (local.detachTensorOrbit) {
+      local.detachTensorOrbit();
+      local.detachTensorOrbit = null;
+    }
+
     const [base, bias, shifted, weights, out] = run.tensors;
     const bRows = base.rows;
     const inBroadcast = local.tensorPhase < bRows;
@@ -3253,84 +3377,174 @@ export function createMachinePlate(ctx) {
     const outC = cellIdx >= 0 ? cellIdx % out.cols : -1;
 
     const svg = svgEl("svg", {
-      class: "viz-svg",
-      viewBox: "0 0 920 300",
+      class: "viz-svg viz-orbitable",
+      viewBox: "0 0 920 310",
       role: "img",
-      "aria-label": "Isometric 3D tensor matmul relief",
+      "aria-label": "Orbitable 3D isometric tensor matmul relief",
     });
 
-    function drawIsoMatrix(ox, oy, tensor, label, hl = {}) {
+    function drawContent() {
       const g = svgEl("g");
-      const rx = 24;
-      const ry = 12;
-      const stepX = rx + 6;
-      const stepY = ry + 4;
-      const maxVal = Math.max(1, ...tensor.data.map((d) => Math.abs(Number(d) || 0)));
-      const centerU = ((tensor.cols - 1) - (tensor.rows - 1)) / 2;
-      const centerV = ((tensor.cols - 1) + (tensor.rows - 1)) / 2;
+      g.append(draftingChrome(920, 310, "Drag to orbit 3D · Click output prism to inspect dot product"));
 
-      g.append(
-        svgEl("text", { x: ox, y: 26, "text-anchor": "middle", class: "viz-axis-title" }, [
-          `${label} [${tensor.rows}x${tensor.cols}]`,
-        ]),
-      );
+      const cellUnit = 38;
+      const drawMatrix3D = (ox, oy, tensor, label, hl = {}) => {
+        const mg = svgEl("g");
+        const maxVal = Math.max(1, ...tensor.data.map((d) => Math.abs(Number(d) || 0)));
+        const proj = (wx, wy, wz) => {
+          const p = tensorCam.proj(wx, wy, wz);
+          return { x: ox + p.x, y: oy + p.y };
+        };
+        const depth = (wx, wy, wz) => tensorCam.depth(wx, wy, wz);
 
-      for (let r = 0; r < tensor.rows; r += 1) {
-        for (let c = 0; c < tensor.cols; c += 1) {
+        mg.append(
+          svgEl("text", { x: ox, y: 26, "text-anchor": "middle", class: "viz-axis-title" }, [
+            `${label} [${tensor.rows}x${tensor.cols}]`,
+          ]),
+        );
+
+        const cells = [];
+        const anchors = new Map();
+        for (let r = 0; r < tensor.rows; r += 1) {
+          for (let c = 0; c < tensor.cols; c += 1) {
+            const wx = (c - (tensor.cols - 1) / 2) * cellUnit;
+            const wy = (r - (tensor.rows - 1) / 2) * cellUnit;
+            cells.push({ r, c, wx, wy, d: depth(wx, wy, 0) });
+          }
+        }
+        cells.sort((a, b) => a.d - b.d);
+
+        const half = cellUnit * 0.43;
+        for (const { r, c, wx, wy } of cells) {
           const valStr = tensor.data[r * tensor.cols + c];
           const num = Math.abs(Number(valStr) || 0);
-          const cx = ox + ((c - r) - centerU) * stepX;
-          const baseY = oy + ((c + r) - centerV) * stepY;
           const isRow = hl.row === r;
           const isCol = hl.col === c;
           const isCell = hl.cell && hl.cell[0] === r && hl.cell[1] === c;
-          const h = 14 + (num / maxVal) * 40 + (isCell ? 14 : isRow || isCol ? 8 : 0);
+          const h = 16 + (num / maxVal) * 44 + (isCell ? 14 : isRow || isCol ? 8 : 0);
 
           let colors = { top: "#ffffff", left: "#f1f3f6", right: "#dfe4ec", stroke: "#8993a0", text: "#17191e" };
           if (isCell) colors = { top: "#355682", left: "#284469", right: "#1d3350", stroke: "#17191e", text: "#ffffff" };
           else if (isRow) colors = { top: "#eef3f9", left: "#d5e3f3", right: "#b6cde7", stroke: "#355682", text: "#1f3756" };
           else if (isCol) colors = { top: "#e7f6f5", left: "#cbe7e5", right: "#a9d6d3", stroke: "#1d6468", text: "#14494c" };
 
-          const prism = isoPrism(cx, baseY, rx, ry, h, colors, {
-            label: valStr,
-            strokeWidth: isCell || isRow || isCol ? 1.5 : 1,
+          const box = isoBox3D(proj, wx - half, wy - half, wx + half, wy + half, 0, h, colors, {
+            strokeWidth: isCell || isRow || isCol ? 1.45 : 0.95,
           });
+          const topC = proj(wx, wy, h);
+          anchors.set(`${r},${c}`, topC);
+          box.append(
+            svgEl(
+              "text",
+              { x: topC.x, y: topC.y + 3.5, "text-anchor": "middle", fill: colors.text, class: "viz-iso-wafer-val", "pointer-events": "none" },
+              [valStr],
+            ),
+          );
           if (hl.onCellClick) {
-            prism.style.cursor = "pointer";
-            prism.addEventListener("click", () => hl.onCellClick(r, c));
+            box.style.cursor = "pointer";
+            box.addEventListener("click", () => hl.onCellClick(r, c));
           }
-          g.append(prism);
+          mg.append(box);
         }
-      }
-      return g;
-    }
+        return { mg, anchors };
+      };
 
-    if (inBroadcast) {
-      svg.append(
-        drawIsoMatrix(185, 165, base, "base", { row: bRow }),
-        svgEl("text", { x: 360, y: 170, "text-anchor": "middle", class: "viz-title", style: "font-size:20px" }, ["+"]),
-        drawIsoMatrix(480, 175, bias, "bias", { row: 0 }),
-        svgEl("text", { x: 615, y: 170, "text-anchor": "middle", class: "viz-title", style: "font-size:20px" }, ["="]),
-        drawIsoMatrix(755, 165, shifted, "shifted", { row: bRow }),
-      );
-    } else {
-      svg.append(
-        drawIsoMatrix(185, 165, shifted, "shifted", { row: outR }),
-        svgEl("text", { x: 360, y: 170, "text-anchor": "middle", class: "viz-title", style: "font-size:20px" }, ["x"]),
-        drawIsoMatrix(485, 165, weights, "weights", { col: outC }),
-        svgEl("text", { x: 635, y: 170, "text-anchor": "middle", class: "viz-title", style: "font-size:20px" }, ["="]),
-        drawIsoMatrix(765, 165, out, "out", {
+      const gBeams = svgEl("g", { "pointer-events": "none" });
+
+      if (inBroadcast) {
+        const mBase = drawMatrix3D(185, 196, base, "base", { row: bRow });
+        const mBias = drawMatrix3D(465, 200, bias, "bias", { row: 0 });
+        const mShifted = drawMatrix3D(745, 196, shifted, "shifted", { row: bRow });
+        // Draw projection beams from bias row 0 -> active shifted row
+        for (let c = 0; c < bias.cols; c += 1) {
+          const from = mBias.anchors.get(`0,${c}`);
+          const to = mShifted.anchors.get(`${bRow},${c}`);
+          if (from && to) {
+            gBeams.append(
+              svgEl("path", {
+                d: `M${from.x.toFixed(1)},${(from.y - 8).toFixed(1)} Q${((from.x + to.x) / 2).toFixed(1)},${(Math.min(from.y, to.y) - 44).toFixed(1)} ${to.x.toFixed(1)},${(to.y - 8).toFixed(1)}`,
+                fill: "none",
+                stroke: "#355682",
+                "stroke-opacity": 0.48,
+                "stroke-width": 1.35,
+                "stroke-dasharray": "4 3",
+              }),
+            );
+          }
+        }
+        g.append(
+          mBase.mg,
+          svgEl("text", { x: 325, y: 175, "text-anchor": "middle", class: "viz-title", style: "font-size:20px" }, ["+"]),
+          mBias.mg,
+          svgEl("text", { x: 605, y: 175, "text-anchor": "middle", class: "viz-title", style: "font-size:20px" }, ["="]),
+          mShifted.mg,
+          gBeams,
+        );
+      } else {
+        const mShifted = drawMatrix3D(185, 196, shifted, "shifted", { row: outR });
+        const mWeights = drawMatrix3D(470, 196, weights, "weights", { col: outC });
+        const mOut = drawMatrix3D(755, 196, out, "out", {
           cell: [outR, outC],
           onCellClick: (r, c) => {
             local.playing = false;
             stopTimer();
             local.tensorPhase = bRows + r * out.cols + c;
+            vizAudio.tone((r * out.cols + c) / Math.max(1, out.rows * out.cols));
             renderTensorStage();
           },
-        }),
-      );
+        });
+
+        // Glowing dot-product beams arcing from row(shifted) + col(weights) straight into out[outR, outC]!
+        const targetPt = mOut.anchors.get(`${outR},${outC}`);
+        if (targetPt) {
+          for (let k = 0; k < shifted.cols; k += 1) {
+            const pRow = mShifted.anchors.get(`${outR},${k}`);
+            const pCol = mWeights.anchors.get(`${k},${outC}`);
+            if (pRow) {
+              gBeams.append(
+                svgEl("path", {
+                  d: `M${pRow.x.toFixed(1)},${(pRow.y - 8).toFixed(1)} Q${((pRow.x + targetPt.x) / 2).toFixed(1)},${(Math.min(pRow.y, targetPt.y) - 62 - k * 8).toFixed(1)} ${targetPt.x.toFixed(1)},${(targetPt.y - 10).toFixed(1)}`,
+                  fill: "none",
+                  stroke: "#355682",
+                  "stroke-opacity": 0.42,
+                  "stroke-width": 1.35,
+                  "stroke-dasharray": "4 3",
+                }),
+              );
+            }
+            if (pCol) {
+              gBeams.append(
+                svgEl("path", {
+                  d: `M${pCol.x.toFixed(1)},${(pCol.y - 8).toFixed(1)} Q${((pCol.x + targetPt.x) / 2).toFixed(1)},${(Math.min(pCol.y, targetPt.y) - 38 - k * 6).toFixed(1)} ${targetPt.x.toFixed(1)},${(targetPt.y - 10).toFixed(1)}`,
+                  fill: "none",
+                  stroke: "#1d6468",
+                  "stroke-opacity": 0.56,
+                  "stroke-width": 1.45,
+                  "stroke-dasharray": "4 3",
+                }),
+              );
+            }
+          }
+        }
+
+        g.append(
+          mShifted.mg,
+          svgEl("text", { x: 325, y: 175, "text-anchor": "middle", class: "viz-title", style: "font-size:20px" }, ["x"]),
+          mWeights.mg,
+          svgEl("text", { x: 615, y: 175, "text-anchor": "middle", class: "viz-title", style: "font-size:20px" }, ["="]),
+          mOut.mg,
+          gBeams,
+        );
+      }
+
+      svg.replaceChildren(g);
     }
 
+    drawContent();
+    local.detachTensorOrbit = attachOrbitDrag(svg, tensorCam, drawContent, {
+      minPitch: 0.25,
+      maxPitch: 1.05,
+    });
     return htmlEl("div", { class: "viz-canvas-wrap" }, [svg]);
   }
 
@@ -3479,6 +3693,45 @@ export function createMachinePlate(ctx) {
     if (local.playing) scheduleTensor();
   }
 
+  function togglePlay() {
+    if (local.subMode === "stack") {
+      if (!local.trace) return;
+      if (local.playing) {
+        local.playing = false;
+        stopTimer();
+        syncStackControls();
+      } else {
+        if (local.cursor >= local.trace.snapshots.length - 1) local.cursor = 0;
+        local.playing = true;
+        renderStackStep();
+        scheduleStack();
+      }
+    } else if (local.tensorRun && !local.tensorRun.trap) {
+      if (local.playing) {
+        local.playing = false;
+        stopTimer();
+        syncTensorControls();
+      } else {
+        if (local.tensorPhase >= local.tensorTotalPhases - 1) local.tensorPhase = 0;
+        local.playing = true;
+        renderTensorStage();
+        scheduleTensor();
+      }
+    }
+  }
+
+  function stepBy(delta) {
+    local.playing = false;
+    stopTimer();
+    if (local.subMode === "stack" && local.trace) {
+      local.cursor = Math.max(0, Math.min(local.trace.snapshots.length - 1, local.cursor + delta));
+      renderStackStep();
+    } else if (local.tensorRun && !local.tensorRun.trap) {
+      local.tensorPhase = (local.tensorPhase + delta + local.tensorTotalPhases) % local.tensorTotalPhases;
+      renderTensorStage();
+    }
+  }
+
   function renderSubBody() {
     if (!refs.body) return;
     if (local.subMode === "stack") {
@@ -3536,47 +3789,9 @@ export function createMachinePlate(ctx) {
         },
       });
 
-      const playBtn = htmlEl("button", {
-        type: "button",
-        class: "viz-btn primary",
-        text: "Pause",
-        onClick: () => {
-          if (!local.trace) return;
-          if (local.playing) {
-            local.playing = false;
-            stopTimer();
-            syncStackControls();
-          } else {
-            if (local.cursor >= local.trace.snapshots.length - 1) local.cursor = 0;
-            local.playing = true;
-            renderStackStep();
-            scheduleStack();
-          }
-        },
-      });
-      const stepBack = htmlEl("button", {
-        type: "button",
-        class: "viz-btn",
-        text: "Prev",
-        onClick: () => {
-          local.playing = false;
-          stopTimer();
-          local.cursor = Math.max(0, local.cursor - 1);
-          renderStackStep();
-        },
-      });
-      const stepFwd = htmlEl("button", {
-        type: "button",
-        class: "viz-btn",
-        text: "Step",
-        onClick: () => {
-          if (!local.trace) return;
-          local.playing = false;
-          stopTimer();
-          local.cursor = Math.min(local.trace.snapshots.length - 1, local.cursor + 1);
-          renderStackStep();
-        },
-      });
+      const playBtn = htmlEl("button", { type: "button", class: "viz-btn primary", text: "Pause", onClick: togglePlay });
+      const stepBack = htmlEl("button", { type: "button", class: "viz-btn", text: "Prev", onClick: () => stepBy(-1) });
+      const stepFwd = htmlEl("button", { type: "button", class: "viz-btn", text: "Step", onClick: () => stepBy(1) });
       const scrubber = htmlEl("input", {
         type: "range",
         class: "viz-scrubber",
@@ -3672,36 +3887,8 @@ export function createMachinePlate(ctx) {
 
       const stats = htmlEl("div", { class: "viz-stat-strip" });
       const tensorCanvas = htmlEl("div", { class: "viz-tensor-canvas" });
-      const playBtn = htmlEl("button", {
-        type: "button",
-        class: "viz-btn primary",
-        text: "Pause",
-        onClick: () => {
-          if (!local.tensorRun || local.tensorRun.trap) return;
-          if (local.playing) {
-            local.playing = false;
-            stopTimer();
-            syncTensorControls();
-          } else {
-            if (local.tensorPhase >= local.tensorTotalPhases - 1) local.tensorPhase = 0;
-            local.playing = true;
-            renderTensorStage();
-            scheduleTensor();
-          }
-        },
-      });
-      const stepBtn = htmlEl("button", {
-        type: "button",
-        class: "viz-btn",
-        text: "Step",
-        onClick: () => {
-          if (!local.tensorRun || local.tensorRun.trap) return;
-          local.playing = false;
-          stopTimer();
-          local.tensorPhase = (local.tensorPhase + 1) % local.tensorTotalPhases;
-          renderTensorStage();
-        },
-      });
+      const playBtn = htmlEl("button", { type: "button", class: "viz-btn primary", text: "Pause", onClick: togglePlay });
+      const stepBtn = htmlEl("button", { type: "button", class: "viz-btn", text: "Step", onClick: () => stepBy(1) });
       const scrubber = htmlEl("input", {
         type: "range",
         class: "viz-scrubber",
@@ -3777,6 +3964,14 @@ export function createMachinePlate(ctx) {
     unmount() {
       local.loadToken += 1;
       stopTimer();
+      if (local.detachTensorOrbit) local.detachTensorOrbit();
+    },
+    togglePlay,
+    stepBy,
+    reset() {
+      tensorCam.reset();
+      if (local.subMode === "stack") loadStackPreset(local.stackPreset);
+      else loadTensorPreset(local.tensorPreset, false);
     },
   };
 }

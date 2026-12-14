@@ -210,7 +210,13 @@
       <div class="viz-header">
         <div class="viz-header-row">
           <h1 class="viz-title" id="viz-title">Big O</h1>
-          <span class="viz-engine-badge" id="viz-badge">muninn.wasm</span>
+          <div class="viz-header-meta">
+            <button type="button" class="viz-sound-btn" id="viz-sound" aria-pressed="false" title="Toggle Web Audio synthesis (M)">
+              <span class="viz-sound-dot" aria-hidden="true"></span>
+              <span class="viz-sound-label">Sound</span>
+            </button>
+            <span class="viz-engine-badge is-wasm" id="viz-badge">muninn.wasm</span>
+          </div>
         </div>
         <nav class="viz-tabs" role="tablist" aria-label="Visualizer plates">
           <button type="button" class="viz-tab" role="tab" data-plate="big-o" aria-selected="true">

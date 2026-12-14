@@ -1216,10 +1216,59 @@ footer p {
 
 .viz-header-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
   flex-wrap: wrap;
+}
+
+.viz-header-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.viz-sound-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 0.2rem 0.62rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease-out, color 140ms ease-out, background 140ms ease-out;
+}
+
+.viz-sound-btn:hover:not(:disabled) {
+  border-color: var(--rule-strong);
+  color: var(--ink);
+  background: var(--panel-2);
+}
+
+.viz-sound-btn.is-on,
+.viz-sound-btn.is-on:hover:not(:disabled) {
+  color: #14494c;
+  background: #e7f5f5;
+  border-color: #a9d6d3;
+}
+
+.viz-sound-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--subtle);
+  transition: background 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.viz-sound-btn.is-on .viz-sound-dot {
+  background: #1d6468;
+  box-shadow: 0 0 0 3px rgba(29, 100, 104, 0.2);
 }
 
 .viz-title {
@@ -1457,11 +1506,15 @@ footer p {
 
 .viz-canvas-wrap {
   width: 100%;
-  background: var(--paper);
+  background:
+    radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.88), rgba(245, 246, 248, 0.75) 72%, rgba(238, 241, 246, 0.72)),
+    radial-gradient(#d8dde6 0.85px, transparent 0.85px);
+  background-size: 100% 100%, 22px 22px;
   border: 1px solid var(--rule-soft);
   border-radius: 6px;
   padding: 0.75rem;
   overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 4px rgba(23, 25, 30, 0.025);
 }
 
 .viz-svg {
@@ -1469,6 +1522,21 @@ footer p {
   width: 100%;
   height: auto;
   user-select: none;
+}
+
+.viz-svg.viz-orbitable {
+  cursor: grab;
+}
+
+.viz-svg.is-orbiting {
+  cursor: grabbing !important;
+}
+
+.viz-stage-hint {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  fill: #9aa2b0;
+  letter-spacing: 0.02em;
 }
 
 .viz-grid-line {
@@ -1864,6 +1932,39 @@ footer p {
   border: 1px solid #c2dfdf;
   border-radius: 4px;
   padding: 0.5rem 0.65rem;
+}
+
+.viz-memo-dock {
+  margin-top: 0.45rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--rule-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.viz-memo-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.viz-memo-chip {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: #14494c;
+  background: #e7f5f5;
+  border: 1px solid #b8dcdc;
+  border-radius: 4px;
+  padding: 0.16rem 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.viz-memo-chip.is-hot {
+  background: #fdf6e7;
+  border-color: #d6b26f;
+  color: #6e490d;
+  font-weight: 600;
 }
 
 .viz-node-arg {
@@ -2504,7 +2605,8 @@ button.viz-mat-cell:hover {
     font-size: 1.32rem;
   }
 
-  .viz-engine-badge {
+  .viz-engine-badge,
+  .viz-sound-btn {
     font-size: 0.62rem;
     padding: 0.14rem 0.45rem;
   }
