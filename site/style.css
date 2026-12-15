@@ -2695,6 +2695,7 @@ button.viz-mat-cell:hover {
 
   .viz-tab {
     font-size: 0.72rem;
+    min-height: 36px;
     padding: 0.4rem 0.44rem 0.5rem;
   }
 
@@ -2759,6 +2760,21 @@ button.viz-mat-cell:hover {
   .viz-canvas-wrap {
     padding: 0.4rem;
   }
+
+  .viz-canvas-wrap:has(.viz-svg.viz-orbitable) {
+    padding: 0.2rem;
+  }
+
+  .viz-canvas-wrap:has(.viz-svg.viz-orbitable)::after {
+    content: "Drag horizontally to orbit · Swipe vertically to scroll";
+    display: block;
+    padding: 0.35rem 0.5rem 0.4rem;
+    font-size: 0.68rem;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .viz-svg.viz-orbitable .viz-stage-hint { visibility: hidden; }
 
   .viz-svg,
   .viz-hit {
